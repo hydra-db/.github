@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest a new feature or a change
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Search open and closed issues first. Ask for one change in each issue. A
+        maintainer must approve an issue with `/approved` before a PR can link it.
+        See CONTRIBUTING.md.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What do you want to do that is not possible or not easy today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: The change that solves the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other solutions or workarounds that you tried.
+    validations:
+      required: false

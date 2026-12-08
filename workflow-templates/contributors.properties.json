@@ -1,0 +1,6 @@
+{
+  "name": "hydra-db contributors",
+  "description": "PR gate, open-PR cap, welcome comments, /approved, /take, stale and triage from hydra-db/.github.",
+  "iconName": "octicon people",
+  "categories": ["Automation"]
+}

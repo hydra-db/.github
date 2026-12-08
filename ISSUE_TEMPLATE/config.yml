@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://discord.gg/HcBKJHXmnu
+    about: Please ask questions in our Discord server. Issues are for bugs and feature requests.
+  - name: Report a vulnerability
+    url: https://github.com/hydra-db/.github/blob/main/SECURITY.md
+    about: Do not open a public issue for a vulnerability. Report it privately from the Security tab of the repository.

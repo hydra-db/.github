@@ -1,0 +1,45 @@
+name: Release credits
+
+# Called on release published. Adds a "Thanks to our contributors" section to
+# the release notes with each merged PR of a non-maintainer since the previous
+# release, and marks first contributions. A rerun replaces the section.
+# When the DISCORD_RELEASE_WEBHOOK_URL secret is set, it posts the same list to
+# Discord once. When the secret is not set, the Discord step is skipped.
+
+on:
+  workflow_call:
+    inputs:
+      tools-ref:
+        type: string
+        default: main
+      maintainer-permission:
+        type: string
+        default: write
+    secrets:
+      DISCORD_RELEASE_WEBHOOK_URL:
+        required: false
+
+permissions: {}
+
+jobs:
+  credits:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hydra-db/.github
+          ref: ${{ inputs.tools-ref }}
+          path: .hydra-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/release-credits.cjs`)({ github, context, core });

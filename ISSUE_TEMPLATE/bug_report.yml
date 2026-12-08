@@ -1,0 +1,46 @@
+name: Bug report
+description: Report behavior that is not correct
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Search open and closed issues first. Report one bug in each issue. Do not
+        include secrets, tokens or private data. A maintainer must approve an issue
+        with `/approved` before a PR can link it. See CONTRIBUTING.md.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release, package version or commit SHA that you used.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest code or commands that show the bug.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened. Include the full error message or output.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, language runtime and other details that can be important.
+    validations:
+      required: false

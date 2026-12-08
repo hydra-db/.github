@@ -1,0 +1,49 @@
+name: Metrics
+
+# Called on a monthly schedule. Off unless the caller sets enabled: true.
+# Writes last month's issue metrics (time to first response, time to close,
+# items that stay open) and the open backlog to a new issue labeled metrics.
+
+on:
+  workflow_call:
+    inputs:
+      enabled:
+        description: Set to true to make the monthly report in this repository.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  report:
+    if: inputs.enabled
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - id: range
+        run: |
+          start=$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m-%d)
+          end=$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m-%d)
+          echo "range=$start..$end" >> "$GITHUB_OUTPUT"
+      - uses: github/issue-metrics@671528652402b9b8a33da44b5c693b3161bc090f # v5.0.3
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SEARCH_QUERY: repo:${{ github.repository }} is:issue created:${{ steps.range.outputs.range }}
+          REPORT_TITLE: Issue metrics ${{ steps.range.outputs.range }}
+          HIDE_ITEMS_LIST: "true"
+          NON_MENTIONING_LINKS: "true"
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RANGE: ${{ steps.range.outputs.range }}
+        run: |
+          prs=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq '.[].number' | wc -l)
+          issues=$(( $(gh api "repos/$GH_REPO" --jq .open_issues_count) - prs ))
+          body="$RUNNER_TEMP/metrics.md"
+          if [ -s issue_metrics.md ]; then cat issue_metrics.md > "$body"; else printf '# Issue metrics %s\n\nNo issues were opened in this period.\n' "$RANGE" > "$body"; fi
+          printf '\n## Open backlog\n\n| Kind | Open now |\n|------|----------|\n| Issues | %s |\n| PRs | %s |\n' "$issues" "$prs" >> "$body"
+          gh label create metrics --color BFD4F2 --description "Monthly contribution metrics report." 2>/dev/null || true
+          gh issue create --title "Issue metrics $RANGE" --label metrics --body-file "$body"

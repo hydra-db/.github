@@ -1,0 +1,41 @@
+name: Issue welcome
+
+# Called on issues opened. Thanks an author for the first issue in the repository.
+
+on:
+  workflow_call:
+    inputs:
+      tools-ref:
+        type: string
+        default: main
+      discord-url:
+        type: string
+        default: https://discord.gg/HcBKJHXmnu
+      maintainer-permission:
+        type: string
+        default: write
+
+permissions: {}
+
+jobs:
+  welcome:
+    if: github.event_name == 'issues' && github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hydra-db/.github
+          ref: ${{ inputs.tools-ref }}
+          path: .hydra-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DISCORD_URL: ${{ inputs.discord-url }}
+          MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/issue-welcome.cjs`)({ github, context, core });

@@ -1,0 +1,52 @@
+name: Self-assign
+
+# Called on issue_comment created. A person comments /take on an approved issue with no assignee to be assigned.
+
+on:
+  workflow_call:
+    inputs:
+      tools-ref:
+        type: string
+        default: main
+      maintainer-permission:
+        type: string
+        default: write
+      max-assigned-issues-new:
+        description: Most open assigned issues for a person with no merged PR in the repository.
+        type: number
+        default: 2
+      max-assigned-issues:
+        description: Most open assigned issues after the first merged PR of the person.
+        type: number
+        default: 10
+      claim-days:
+        description: Days a /take lasts without an open PR. Use the same value as in the stale workflow.
+        type: number
+        default: 7
+
+permissions: {}
+
+jobs:
+  take:
+    if: github.event_name == 'issue_comment' && !github.event.issue.pull_request && startsWith(github.event.comment.body, '/take')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hydra-db/.github
+          ref: ${{ inputs.tools-ref }}
+          path: .hydra-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+          MAX_ASSIGNED_ISSUES_NEW: ${{ inputs.max-assigned-issues-new }}
+          MAX_ASSIGNED_ISSUES: ${{ inputs.max-assigned-issues }}
+          CLAIM_DAYS: ${{ inputs.claim-days }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/issue-commands.cjs`).take({ github, context, core });

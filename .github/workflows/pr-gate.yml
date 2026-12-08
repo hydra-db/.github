@@ -1,0 +1,79 @@
+name: PR gate
+
+# Called on pull_request_target. Runs the issue-link gate, the open-PR cap and
+# the first-PR welcome, and posts at most one comment on the PR. Then it sets
+# waiting-on-review when the PR is opened, pushed to, made ready, or a review
+# is requested again.
+# It never checks out or runs code from the PR.
+
+on:
+  workflow_call:
+    inputs:
+      tools-ref:
+        description: Ref of hydra-db/.github to load the scripts from. Use the same ref as in the uses line.
+        type: string
+        default: main
+      discord-url:
+        type: string
+        default: https://discord.gg/HcBKJHXmnu
+      gate-start:
+        description: PRs opened before this time (ISO 8601) are not gated or capped.
+        type: string
+        default: "2026-12-08T00:00:00Z"
+      max-open-prs-new:
+        description: Open PR limit for an author with no merged PR in the repository.
+        type: number
+        default: 2
+      max-open-prs:
+        description: Open PR limit after the first merged PR of the author.
+        type: number
+        default: 10
+      maintainer-permission:
+        description: Lowest repository permission that makes a person a maintainer (write or admin).
+        type: string
+        default: write
+    outputs:
+      open:
+        description: '"false" when the gate closed the PR.'
+        value: ${{ jobs.gate.outputs.open }}
+
+permissions: {}
+
+jobs:
+  gate:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: pr-gate-${{ github.repository }}-${{ github.event.pull_request.number }}
+    outputs:
+      open: ${{ steps.gate.outputs.open }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hydra-db/.github
+          ref: ${{ inputs.tools-ref }}
+          path: .hydra-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - id: gate
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DISCORD_URL: ${{ inputs.discord-url }}
+          GATE_START: ${{ inputs.gate-start }}
+          MAX_OPEN_PRS_NEW: ${{ inputs.max-open-prs-new }}
+          MAX_OPEN_PRS: ${{ inputs.max-open-prs }}
+          MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/pr-gate.cjs`)({ github, context, core });
+      - if: >-
+          !cancelled() && steps.gate.outputs.open == 'true'
+          && contains(fromJSON('["opened","reopened","synchronize","ready_for_review","review_requested"]'), github.event.action)
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/pr-status.cjs`)({ github, context, core });

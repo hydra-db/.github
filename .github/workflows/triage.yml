@@ -1,0 +1,130 @@
+name: Triage
+
+# Called on issues opened and on pull_request_target opened.
+# Job "analyze" has a read-only token. A trusted script writes the issue or PR,
+# the repository labels and the other issues to a file. A second script sends
+# that file to one model on OpenRouter (default deepseek/deepseek-v4.1-flash,
+# change it with the TRIAGE_MODEL variable). The model has no tools and returns
+# only JSON. It never sees PR code as a checkout and cannot run commands.
+# Job "apply" checks the JSON against fixed rules and then adds labels, posts
+# one comment, and closes only clear duplicates, clear spam and clear usage
+# questions (with the Discord link).
+# Security (every repository): it adds the security label, posts a note that
+# points to private reporting, never closes the item, and posts one Slack
+# message that starts with <!channel>.
+# Hot path (only when the caller sets hot-path-areas, only hydra-db/hydradb):
+# it adds the hot-path label and tags slack-mentions in the same one message.
+# When the OPENROUTER_API_KEY secret is not set, both jobs skip.
+# When the SLACK_OSS_WEBHOOK_URL secret is not set, the Slack message is skipped.
+
+on:
+  workflow_call:
+    inputs:
+      tools-ref:
+        type: string
+        default: main
+      discord-url:
+        type: string
+        default: https://discord.gg/HcBKJHXmnu
+      maintainer-permission:
+        type: string
+        default: write
+      hot-path-areas:
+        description: >-
+          The parts of this repository that are hot paths, in plain words or paths. Empty (the default)
+          turns off the hot-path label and the Slack message. Only hydra-db/hydradb sets it.
+        type: string
+        default: ""
+      slack-mentions:
+        description: Slack user IDs to tag in the hot path message, separated by spaces.
+        type: string
+        default: U0AQKN83T5K U0AGD80CPMK U0BLVS03JCW
+    secrets:
+      OPENROUTER_API_KEY:
+        required: false
+      SLACK_OSS_WEBHOOK_URL:
+        required: false
+
+permissions: {}
+
+jobs:
+  analyze:
+    if: >-
+      (github.event_name == 'issues' || github.event_name == 'pull_request_target')
+      && github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      result: ${{ steps.model.outputs.answer }}
+    steps:
+      - id: key
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          if [ -n "$OPENROUTER_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::OPENROUTER_API_KEY is not set. Triage is skipped."
+          fi
+      - if: steps.key.outputs.present == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hydra-db/.github
+          ref: ${{ inputs.tools-ref }}
+          path: .hydra-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - id: collect
+        if: steps.key.outputs.present == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TRIAGE_FILE: ${{ github.workspace }}/triage/context.md
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/triage-collect.cjs`)({ github, context, core });
+      - id: model
+        if: steps.key.outputs.present == 'true' && steps.collect.outputs.skip == 'false'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          # The model has no tools. It reads only the file and returns JSON. This job token is read-only.
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL }}
+          TRIAGE_FILE: ${{ github.workspace }}/triage/context.md
+          TRIAGE_KIND: ${{ steps.collect.outputs.kind }}
+          TRIAGE_REPOSITORY: ${{ github.repository }}
+          HOT_PATH_AREAS: ${{ inputs.hot-path-areas }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/triage-model.cjs`)({ core });
+
+  apply:
+    needs: analyze
+    if: needs.analyze.outputs.result != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hydra-db/.github
+          ref: ${{ inputs.tools-ref }}
+          path: .hydra-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TRIAGE_RESULT: ${{ needs.analyze.outputs.result }}
+          DISCORD_URL: ${{ inputs.discord-url }}
+          MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+          HOT_PATH_AREAS: ${{ inputs.hot-path-areas }}
+          SLACK_MENTIONS: ${{ inputs.slack-mentions }}
+          SLACK_OSS_WEBHOOK_URL: ${{ secrets.SLACK_OSS_WEBHOOK_URL }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/triage-apply.cjs`)({ github, context, core });
