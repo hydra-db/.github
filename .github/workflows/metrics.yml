@@ -41,6 +41,8 @@ jobs:
         run: |
           issues=$(gh api -X GET search/issues -f q="repo:$GH_REPO is:issue is:open" --jq .total_count)
           prs=$(gh api -X GET search/issues -f q="repo:$GH_REPO is:pr is:open" --jq .total_count)
-          printf '\n## Open backlog\n\n| Kind | Open now |\n|------|----------|\n| Issues | %s |\n| PRs | %s |\n' "$issues" "$prs" >> issue_metrics.md
+          body="$RUNNER_TEMP/metrics.md"
+          if [ -s issue_metrics.md ]; then cat issue_metrics.md > "$body"; else printf '# Issue metrics %s\n\nNo issues were opened in this period.\n' "$RANGE" > "$body"; fi
+          printf '\n## Open backlog\n\n| Kind | Open now |\n|------|----------|\n| Issues | %s |\n| PRs | %s |\n' "$issues" "$prs" >> "$body"
           gh label create metrics --color BFD4F2 --description "Monthly contribution metrics report." 2>/dev/null || true
-          gh issue create --title "Issue metrics $RANGE" --label metrics --body-file issue_metrics.md
+          gh issue create --title "Issue metrics $RANGE" --label metrics --body-file "$body"
