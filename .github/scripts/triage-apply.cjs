@@ -1,4 +1,4 @@
-const { APPROVED, LATER, OVERRIDE, hasLabel, loadRoster, maintainerCheck, mistakeLine, settings } = require("./common.cjs");
+const { APPROVED, LATER, OVERRIDE, commentOnce, hasLabel, loadRoster, maintainerCheck, mistakeLine, settings } = require("./common.cjs");
 
 const MAX_LABELS = 4;
 const MAX_RELATED = 5;
@@ -199,7 +199,7 @@ const run = async ({ github, context, core }) => {
     core.info(sent ? `Slack message sent for [${marks}].` : `Labels [${marks}] added, no Slack message.`);
   }
   const body = commentFor(p, kind, s.discordUrl);
-  if (body) await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+  if (body) await commentOnce(github, context, number, body);
   if (p.close === "none") return;
   if (kind === "pr") {
     await github.rest.pulls.update({ owner, repo, pull_number: number, state: "closed" });
