@@ -1,0 +1,90 @@
+const { APPROVED, hasLabel, loadRoster, maintainerCheck, settings } = require("./common.cjs");
+
+const APPROVE_COMMAND = /^\/approved(?:\s|$)/;
+const TAKE_COMMAND = /^\/take(?:\s|$)/;
+
+/** Make helpers to reply on the issue of an issue_comment event.
+ * @param github (object): the Octokit client.
+ * @param context (object): the Actions context.
+ * @return (object): `reply(text)` and `react(content)`.
+ */
+const responders = (github, context) => {
+  const { owner, repo } = context.repo;
+  return {
+    reply: (body) => github.rest.issues.createComment({ owner, repo, issue_number: context.payload.issue.number, body }),
+    react: (content) =>
+      github.rest.reactions.createForIssueComment({ owner, repo, comment_id: context.payload.comment.id, content }),
+  };
+};
+
+/** Handle `/approved`: a maintainer adds the approved-for-pr label to the issue.
+ * @param api (object): the github, context and core objects of actions/github-script.
+ * @return (Promise<void>): nothing.
+ */
+const approve = async ({ github, context, core }) => {
+  const s = settings();
+  const { owner, repo } = context.repo;
+  const { issue, comment } = context.payload;
+  if (issue.pull_request || !APPROVE_COMMAND.test(comment.body.trim())) return core.info("Not an /approved command on an issue.");
+  const commenter = comment.user.login;
+  const { reply, react } = responders(github, context);
+  const isMaintainer = maintainerCheck(github, context, await loadRoster(github, context, core), s.maintainerPermission);
+  if (!(await isMaintainer(commenter))) {
+    await react("-1");
+    await reply(`@${commenter} only maintainers can \`/approved\` an issue.`);
+    return;
+  }
+  try {
+    await github.rest.issues.getLabel({ owner, repo, name: APPROVED });
+  } catch (e) {
+    await github.rest.issues.createLabel({
+      owner,
+      repo,
+      name: APPROVED,
+      color: "0E8A16",
+      description: "A maintainer approved this issue. A PR can now link it.",
+    });
+  }
+  await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [APPROVED] });
+  await react("+1");
+  const take = issue.assignees?.length ? "" : " Anyone else can comment `/take` on this issue to be assigned.";
+  await reply(
+    `Approved by @${commenter}. @${issue.user.login} or an assignee of this issue can now open a PR ` +
+      `that links it with \`Closes #${issue.number}\`.${take}`,
+  );
+};
+
+/** Handle `/take`: assign the commenter to an approved issue that has no assignee.
+ * @param api (object): the github, context and core objects of actions/github-script.
+ * @return (Promise<void>): nothing.
+ */
+const take = async ({ github, context, core }) => {
+  const s = settings();
+  const { owner, repo } = context.repo;
+  const { issue, comment } = context.payload;
+  if (issue.pull_request || !TAKE_COMMAND.test(comment.body.trim())) return core.info("Not a /take command on an issue.");
+  const who = comment.user.login;
+  const { reply } = responders(github, context);
+  if (issue.state !== "open") return reply(`@${who} this issue is closed.`);
+  if (!hasLabel(issue.labels, APPROVED))
+    return reply(`@${who} this issue is not approved yet. A maintainer must approve it before you can take it.`);
+  if (issue.assignees.some((a) => a.login === who)) return;
+  if (issue.assignees.length)
+    return reply(`@${who} this issue is already assigned to @${issue.assignees.map((a) => a.login).join(", @")}.`);
+
+  const mine = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: "open", assignee: who, per_page: 100 });
+  const held = mine.filter((i) => !i.pull_request);
+  if (held.length >= s.maxAssigned)
+    return reply(
+      `@${who} you already have ${held.length} open assigned issues (the limit is ${s.maxAssigned}): ` +
+        `${held.map((i) => `#${i.number}`).join(", ")}. Finish or drop one first.`,
+    );
+
+  await github.rest.issues.addAssignees({ owner, repo, issue_number: issue.number, assignees: [who] });
+  const { data } = await github.rest.issues.get({ owner, repo, issue_number: issue.number });
+  if (!data.assignees.some((a) => a.login === who))
+    return reply(`@${who} GitHub did not accept the assignment. A maintainer will assign you.`);
+  await reply(`Assigned to @${who}. Open a PR with \`Closes #${issue.number}\` when you are ready.`);
+};
+
+module.exports = { approve, take, APPROVE_COMMAND, TAKE_COMMAND };

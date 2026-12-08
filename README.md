@@ -2,3 +2,67 @@
 
 Shared contribution files and reusable GitHub Actions workflows for the public
 repositories of the hydra-db organization.
+
+## For humans
+
+### What is here
+
+| Path | What it does |
+|------|--------------|
+| `.github/workflows/pr-gate.yml` | Closes a PR from a non-maintainer that does not link an approved issue of its author or assignee. Checks the AI assistance section. Applies the open PR limit (2 before the first merged PR, 10 after). Welcomes a first PR. Posts at most one comment. |
+| `.github/workflows/issue-welcome.yml` | Welcomes the first issue of an author, with the Discord link. |
+| `.github/workflows/approve-issue.yml` | `/approved` from a maintainer adds `approved-for-pr`. |
+| `.github/workflows/self-assign.yml` | `/take` assigns the commenter to an approved issue with no assignee. |
+| `.github/workflows/stale.yml` | Closes issues that wait for the author for 14 + 7 days, and PRs with no push for 5 + 2 days after changes were requested. |
+| `.github/workflows/triage.yml` | Claude adds type and area labels, links related issues, closes clear duplicates and clear spam, and notes a PR that does not match its issue. Skips when the `ANTHROPIC_API_KEY` secret is not set. |
+| `workflow-templates/contributors.yml` | The caller that each repository copies. It calls all the workflows above. |
+| `ISSUE_TEMPLATE/`, `PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md` | Organization defaults. GitHub uses them only in a repository that does not have its own file of the same type. |
+
+A maintainer is a person with write access to the repository, or a person in
+the `maintainers` list of the repository's `.github/vouched.json`.
+
+Each comment that closes an issue or a PR ends with: "If you think we closed
+this by mistake, tell us in #pr-discussion on Discord (https://discord.gg/HcBKJHXmnu)."
+
+### What a repository needs
+
+1. Copy `workflow-templates/contributors.yml` to `.github/workflows/contributors.yml`.
+   It is the only caller. Each job in it calls one reusable workflow.
+2. Remove the old per-repository copies: `pr-gate.yml`, `pr-limit.yml`,
+   `approve-issue.yml` and `self-assign.yml`.
+3. If the repository has its own PR template, make sure that it has a
+   `## AI assistance` section and a `Closes #` line.
+4. Optional: add `.github/vouched.json` with a `maintainers` list.
+5. In a repository that had a gate before, set `gate-start` on the `pr-gate`
+   job to the date that the old gate started, so older PRs stay exempt.
+
+The organization must allow `pull_request_target` in its Actions event policy,
+and must have the `ANTHROPIC_API_KEY` organization secret for triage.
+
+### Settings
+
+Each reusable workflow takes `with:` inputs. Every input has a default.
+
+| Input | Default | Workflows |
+|-------|---------|-----------|
+| `discord-url` | `https://discord.gg/HcBKJHXmnu` | pr-gate, issue-welcome, stale, triage |
+| `gate-start` | `2026-12-08T00:00:00Z` | pr-gate |
+| `max-open-prs-new` / `max-open-prs` | `2` / `10` | pr-gate |
+| `maintainer-permission` | `write` | all |
+| `max-assigned-issues` | `10` | self-assign |
+| `days-before-issue-stale` / `days-before-issue-close` | `14` / `7` | stale |
+| `days-before-pr-stale` / `days-before-pr-close` | `5` / `2` | stale |
+| `tools-ref` | `main` | all; use the same ref as in the `uses:` line |
+
+## For agents
+
+- Scripts are in `.github/scripts/*.cjs`. Each reusable workflow checks out
+  only this repository at `tools-ref` and runs a script with
+  `actions/github-script`. No workflow checks out or runs PR code.
+- Run the tests with `node --test .github/scripts/*.test.cjs`. CI runs them on
+  each pull request.
+- `workflows.test.cjs` checks that third-party actions are pinned to full SHAs,
+  that each job sets its own `permissions:`, and that checkouts load only this
+  repository.
+- The triage `analyze` job has a read-only token, and Claude has only the
+  `Read` tool. The `apply` job validates the JSON answer before it writes.

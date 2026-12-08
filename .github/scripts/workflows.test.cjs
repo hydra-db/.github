@@ -1,0 +1,62 @@
+const assert = require("node:assert/strict");
+const { readFileSync, readdirSync } = require("node:fs");
+const { join } = require("node:path");
+const test = require("node:test");
+
+const DIR = join(__dirname, "../workflows");
+const files = readdirSync(DIR).filter((f) => f.endsWith(".yml"));
+const read = (f) => readFileSync(join(DIR, f), "utf8");
+const reusable = files.filter((f) => read(f).includes("workflow_call:"));
+const caller = readFileSync(join(__dirname, "../../workflow-templates/contributors.yml"), "utf8");
+
+test("every reusable workflow is listed in the caller template", () => {
+  assert.equal(reusable.length, 6);
+  for (const f of reusable) assert.match(caller, new RegExp(`hydra-db/\\.github/\\.github/workflows/${f}@main`), f);
+});
+
+test("every third-party action is pinned to a full commit SHA", () => {
+  for (const f of [...files.map(read), caller]) {
+    for (const [, ref] of f.matchAll(/uses:\s*([^\s#]+)/g)) {
+      if (ref.startsWith("hydra-db/.github/")) continue;
+      assert.match(ref, /@[0-9a-f]{40}$/, ref);
+    }
+  }
+});
+
+test("reusable workflows grant no default permissions and set them per job", () => {
+  for (const f of reusable) {
+    const text = read(f);
+    assert.match(text, /^permissions: \{\}$/m, f);
+    const jobs = text.split(/^jobs:$/m)[1].split(/^  [\w-]+:$/m).slice(1);
+    for (const job of jobs) assert.match(job, /^    permissions:$/m, f);
+  }
+});
+
+test("no gate workflow checks out or runs code from the PR", () => {
+  for (const f of reusable) {
+    const text = read(f);
+    assert.doesNotMatch(text, /pull_request\.head|head_ref|refs\/pull/, f);
+    for (const step of text.split("- uses: actions/checkout@").slice(1)) {
+      assert.match(step, /^\s+repository: hydra-db\/\.github$/m, f);
+      assert.match(step, /persist-credentials: false/, f);
+    }
+    assert.doesNotMatch(text, /^\s+- run:.*\b(npm|node|yarn|pnpm|make|python)\b/m, f);
+  }
+});
+
+test("the Claude job has a read-only token and only the Read tool", () => {
+  const text = read("triage.yml");
+  const analyze = text.split("  apply:")[0];
+  assert.doesNotMatch(analyze, /^      [a-z-]+: write$/m);
+  assert.match(analyze, /--allowedTools Read\n/);
+  assert.match(analyze, /--disallowedTools Bash,/);
+  assert.match(analyze, /if: steps\.key\.outputs\.present == 'true'/);
+});
+
+test("every closing message in the stale workflow has the Discord line", () => {
+  const text = read("stale.yml");
+  for (const key of ["close-issue-message", "close-pr-message"]) {
+    const block = text.split(`${key}: >`)[1].split(/\n {10}\S/)[0];
+    assert.match(block, /If you think we closed this by mistake, tell us in #pr-discussion on Discord \(\$\{\{ inputs\.discord-url \}\}\)\./, key);
+  }
+});

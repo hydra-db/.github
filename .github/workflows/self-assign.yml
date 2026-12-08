@@ -1,0 +1,42 @@
+name: Self-assign
+
+# Called on issue_comment created. A person comments /take on an approved issue with no assignee to be assigned.
+
+on:
+  workflow_call:
+    inputs:
+      tools-ref:
+        type: string
+        default: main
+      maintainer-permission:
+        type: string
+        default: write
+      max-assigned-issues:
+        description: Most open issues one person can hold with /take.
+        type: number
+        default: 10
+
+permissions: {}
+
+jobs:
+  take:
+    if: github.event_name == 'issue_comment' && !github.event.issue.pull_request && startsWith(github.event.comment.body, '/take')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hydra-db/.github
+          ref: ${{ inputs.tools-ref }}
+          path: .hydra-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+          MAX_ASSIGNED_ISSUES: ${{ inputs.max-assigned-issues }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/issue-commands.cjs`).take({ github, context, core });

@@ -1,0 +1,94 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const welcome = require("./issue-welcome.cjs");
+const { approve, take } = require("./issue-commands.cjs");
+const { fake } = require("./fake-github.cjs");
+
+const APPROVED = [{ name: "approved-for-pr" }];
+
+/** Run the issue welcome on a fake issues opened event.
+ * @param o (object): the author, other issues of the author, and permissions.
+ * @return (Promise<object>): the record of writes.
+ */
+const opened = async ({ login = "newbie", type = "User", others = [], perms = {} } = {}) => {
+  const f = fake({
+    perms,
+    payload: { action: "opened", issue: { number: 4, user: { login, type } } },
+    search: () => [{ number: 4 }, ...others],
+  });
+  await welcome(f);
+  return f.seen;
+};
+
+test("the first issue of an author gets one welcome with the Discord link", async () => {
+  const seen = await opened();
+  assert.equal(seen.comments.length, 1);
+  assert.match(seen.comments[0].body, /^Thank you for your first issue in `sandbox`, @newbie! Join us on Discord \(https:\/\/discord\.gg\/HcBKJHXmnu\)/);
+});
+
+test("no welcome for a second issue, a bot or a maintainer", async () => {
+  assert.deepEqual((await opened({ others: [{ number: 2 }] })).comments, []);
+  assert.deepEqual((await opened({ type: "Bot" })).comments, []);
+  assert.deepEqual((await opened({ perms: { newbie: "write" } })).comments, []);
+});
+
+/** Run an issue command on a fake issue_comment event.
+ * @param o (object): the command handler, the comment, the commenter, the issue and fake data.
+ * @return (Promise<object>): the record of writes.
+ */
+const command = async ({ handler, body, who = "helper", issue = {}, perms = {}, others = {}, labels = [] }) => {
+  const full = { number: 4, state: "open", user: { login: "reporter" }, labels: APPROVED, assignees: [], ...issue };
+  const f = fake({
+    perms,
+    labels,
+    issues: { 4: full, ...others },
+    payload: { action: "created", issue: full, comment: { id: 1, body, user: { login: who } } },
+  });
+  await handler(f);
+  return f.seen;
+};
+
+test("/approved by a maintainer adds the label and creates it when missing", async () => {
+  const seen = await command({ handler: approve, body: "/approved", who: "boss", perms: { boss: "admin" }, issue: { labels: [] } });
+  assert.deepEqual(seen.created, ["approved-for-pr"]);
+  assert.deepEqual(seen.labels, [{ number: 4, labels: ["approved-for-pr"] }]);
+  assert.deepEqual(seen.reactions, ["+1"]);
+  assert.match(seen.comments[0].body, /^Approved by @boss\. @reporter or an assignee .*`Closes #4`\. Anyone else can comment `\/take`/);
+});
+
+test("/approved by someone else is refused", async () => {
+  const seen = await command({ handler: approve, body: "/approved", perms: { helper: "read" } });
+  assert.deepEqual(seen.labels, []);
+  assert.deepEqual(seen.reactions, ["-1"]);
+  assert.match(seen.comments[0].body, /only maintainers can/);
+});
+
+test("/approvedx and text before the command are not commands", async () => {
+  const seen = await command({ handler: approve, body: "/approvedx", who: "boss", perms: { boss: "admin" } });
+  assert.deepEqual(seen.labels, []);
+  assert.deepEqual(seen.comments, []);
+});
+
+test("/take assigns the commenter to an approved issue with no assignee", async () => {
+  const seen = await command({ handler: take, body: "/take" });
+  assert.deepEqual(seen.assigned, [{ number: 4, assignees: ["helper"] }]);
+  assert.match(seen.comments[0].body, /^Assigned to @helper\. Open a PR with `Closes #4`/);
+});
+
+test("/take is refused on an unapproved, assigned or closed issue", async () => {
+  assert.match((await command({ handler: take, body: "/take", issue: { labels: [] } })).comments[0].body, /not approved yet/);
+  assert.match(
+    (await command({ handler: take, body: "/take", issue: { assignees: [{ login: "x" }] } })).comments[0].body,
+    /already assigned to @x/,
+  );
+  assert.match((await command({ handler: take, body: "/take", issue: { state: "closed" } })).comments[0].body, /is closed/);
+});
+
+test("/take is refused at the assigned-issue limit", async () => {
+  const others = Object.fromEntries(
+    Array.from({ length: 10 }, (_, i) => [10 + i, { state: "open", assignees: [{ login: "helper" }] }]),
+  );
+  const seen = await command({ handler: take, body: "/take", others });
+  assert.deepEqual(seen.assigned, []);
+  assert.match(seen.comments[0].body, /already have 10 open assigned issues \(the limit is 10\)/);
+});

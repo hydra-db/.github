@@ -1,0 +1,95 @@
+name: Stale
+
+# Called on a schedule. First sets the labels that mark what waits for the author,
+# then actions/stale warns and closes:
+# - issues with waiting-for-author (a maintainer replied last) after 14 + 7 days,
+# - PRs with changes-requested (no push since the request) after 5 + 2 days.
+# Items with has-open-pr, pinned or security are never closed.
+
+on:
+  workflow_call:
+    inputs:
+      tools-ref:
+        type: string
+        default: main
+      discord-url:
+        type: string
+        default: https://discord.gg/HcBKJHXmnu
+      maintainer-permission:
+        type: string
+        default: write
+      days-before-issue-stale:
+        type: number
+        default: 14
+      days-before-issue-close:
+        type: number
+        default: 7
+      days-before-pr-stale:
+        type: number
+        default: 5
+      days-before-pr-close:
+        type: number
+        default: 2
+      debug-only:
+        description: Log what actions/stale would do, and change nothing in that step.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  labels:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hydra-db/.github
+          ref: ${{ inputs.tools-ref }}
+          path: .hydra-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/stale-labels.cjs`)({ github, context, core });
+
+  stale:
+    needs: labels
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          only-issue-labels: waiting-for-author
+          only-pr-labels: changes-requested
+          exempt-issue-labels: has-open-pr,pinned,security
+          exempt-pr-labels: pinned,security
+          days-before-issue-stale: ${{ inputs.days-before-issue-stale }}
+          days-before-issue-close: ${{ inputs.days-before-issue-close }}
+          days-before-pr-stale: ${{ inputs.days-before-pr-stale }}
+          days-before-pr-close: ${{ inputs.days-before-pr-close }}
+          stale-issue-label: stale
+          stale-pr-label: stale
+          close-issue-reason: not_planned
+          operations-per-run: 200
+          debug-only: ${{ inputs.debug-only }}
+          stale-issue-message: >
+            A maintainer asked a question here and there is no reply from the author yet.
+            Reply to keep this issue open. If there is no reply in ${{ inputs.days-before-issue-close }} days, we close it.
+          close-issue-message: >
+            We closed this issue because there was no reply from the author.
+            If you think we closed this by mistake, tell us in #pr-discussion on Discord (${{ inputs.discord-url }}).
+          stale-pr-message: >
+            Changes were requested on this PR and there is no push since then.
+            Push the changes to keep it open. If there is no push in ${{ inputs.days-before-pr-close }} days, we close it.
+          close-pr-message: >
+            We closed this PR because there was no push after changes were requested.
+            If you think we closed this by mistake, tell us in #pr-discussion on Discord (${{ inputs.discord-url }}).
