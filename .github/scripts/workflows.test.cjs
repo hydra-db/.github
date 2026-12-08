@@ -51,6 +51,8 @@ test("the Claude job has a read-only token and only the Read tool", () => {
   assert.match(analyze, /--allowedTools Read\n/);
   assert.match(analyze, /--disallowedTools Bash,/);
   assert.match(analyze, /if: steps\.key\.outputs\.present == 'true'/);
+  assert.doesNotMatch(analyze, /SLACK_OSS_WEBHOOK_URL: \$\{\{ secrets/);
+  assert.match(text, /hot-path-areas:\n(?:.*\n)*? {8}default: ""/);
 });
 
 test("every closing message in the stale workflow has the Discord line", () => {
@@ -59,4 +61,10 @@ test("every closing message in the stale workflow has the Discord line", () => {
     const block = text.split(`${key}: >`)[1].split(/\n {10}\S/)[0];
     assert.match(block, /If you think we closed this by mistake, tell us in #pr-discussion on Discord \(\$\{\{ inputs\.discord-url \}\}\)\./, key);
   }
+});
+
+test("stale never closes later, needs-design, pinned or security items", () => {
+  const text = read("stale.yml");
+  assert.match(text, /exempt-issue-labels: has-open-pr,later,needs-design,pinned,security/);
+  assert.match(text, /exempt-pr-labels: later,needs-design,pinned,security/);
 });

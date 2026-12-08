@@ -1,4 +1,4 @@
-const { APPROVED, hasLabel, loadRoster, maintainerCheck, settings } = require("./common.cjs");
+const { APPROVED, LATER, hasLabel, hasMergedPr, loadRoster, maintainerCheck, settings } = require("./common.cjs");
 
 const APPROVE_COMMAND = /^\/approved(?:\s|$)/;
 const TAKE_COMMAND = /^\/take(?:\s|$)/;
@@ -46,6 +46,9 @@ const approve = async ({ github, context, core }) => {
     });
   }
   await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [APPROVED] });
+  for (const name of LATER.filter((l) => hasLabel(issue.labels, l))) {
+    await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name });
+  }
   await react("+1");
   const take = issue.assignees?.length ? "" : " Anyone else can comment `/take` on this issue to be assigned.";
   await reply(
@@ -74,17 +77,23 @@ const take = async ({ github, context, core }) => {
 
   const mine = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: "open", assignee: who, per_page: 100 });
   const held = mine.filter((i) => !i.pull_request);
-  if (held.length >= s.maxAssigned)
+  const merged = await hasMergedPr(github, context, who);
+  const max = merged ? s.maxAssigned : s.maxAssignedNew;
+  if (held.length >= max)
     return reply(
-      `@${who} you already have ${held.length} open assigned issues (the limit is ${s.maxAssigned}): ` +
-        `${held.map((i) => `#${i.number}`).join(", ")}. Finish or drop one first.`,
+      `@${who} you already have ${held.length} open assigned issues, and your limit is ${max}: ` +
+        `${held.map((i) => `#${i.number}`).join(", ")}. The limit is ${s.maxAssignedNew} until your first PR is merged ` +
+        `in this repository, and ${s.maxAssigned} after that. Finish or drop one first.`,
     );
 
   await github.rest.issues.addAssignees({ owner, repo, issue_number: issue.number, assignees: [who] });
   const { data } = await github.rest.issues.get({ owner, repo, issue_number: issue.number });
   if (!data.assignees.some((a) => a.login === who))
     return reply(`@${who} GitHub did not accept the assignment. A maintainer will assign you.`);
-  await reply(`Assigned to @${who}. Open a PR with \`Closes #${issue.number}\` when you are ready.`);
+  await reply(
+    `Assigned to @${who}. Open a PR with \`Closes #${issue.number}\` within ${s.claimDays} days, ` +
+      "or the assignment is removed and the issue is free to `/take` again.",
+  );
 };
 
 module.exports = { approve, take, APPROVE_COMMAND, TAKE_COMMAND };

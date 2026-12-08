@@ -33,14 +33,15 @@ test("no welcome for a second issue, a bot or a maintainer", async () => {
 });
 
 /** Run an issue command on a fake issue_comment event.
- * @param o (object): the command handler, the comment, the commenter, the issue and fake data.
+ * @param o (object): the command handler, the comment, the commenter, the issue and fake data; `search` answers the merged-PR search.
  * @return (Promise<object>): the record of writes.
  */
-const command = async ({ handler, body, who = "helper", issue = {}, perms = {}, others = {}, labels = [] }) => {
+const command = async ({ handler, body, who = "helper", issue = {}, perms = {}, others = {}, labels = [], search }) => {
   const full = { number: 4, state: "open", user: { login: "reporter" }, labels: APPROVED, assignees: [], ...issue };
   const f = fake({
     perms,
     labels,
+    search,
     issues: { 4: full, ...others },
     payload: { action: "created", issue: full, comment: { id: 1, body, user: { login: who } } },
   });
@@ -84,11 +85,31 @@ test("/take is refused on an unapproved, assigned or closed issue", async () => 
   assert.match((await command({ handler: take, body: "/take", issue: { state: "closed" } })).comments[0].body, /is closed/);
 });
 
-test("/take is refused at the assigned-issue limit", async () => {
-  const others = Object.fromEntries(
-    Array.from({ length: 10 }, (_, i) => [10 + i, { state: "open", assignees: [{ login: "helper" }] }]),
-  );
-  const seen = await command({ handler: take, body: "/take", others });
-  assert.deepEqual(seen.assigned, []);
-  assert.match(seen.comments[0].body, /already have 10 open assigned issues \(the limit is 10\)/);
+test("/take allows 2 assigned issues before the first merged PR and 10 after", async () => {
+  const held = (n) =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [10 + i, { state: "open", assignees: [{ login: "helper" }] }]));
+  const newbie = await command({ handler: take, body: "/take", others: held(2) });
+  assert.deepEqual(newbie.assigned, []);
+  assert.match(newbie.comments[0].body, /already have 2 open assigned issues, and your limit is 2: #10, #11\. The limit is 2 until your first PR is merged/);
+  const merged = await command({ handler: take, body: "/take", others: held(2), search: () => [{ number: 1 }] });
+  assert.deepEqual(merged.assigned, [{ number: 4, assignees: ["helper"] }]);
+  const full = await command({ handler: take, body: "/take", others: held(10), search: () => [{ number: 1 }] });
+  assert.match(full.comments[0].body, /and your limit is 10/);
+});
+
+test("/take tells the claim expiry", async () => {
+  const seen = await command({ handler: take, body: "/take" });
+  assert.match(seen.comments[0].body, /within 7 days, or the assignment is removed and the issue is free to `\/take` again\./);
+});
+
+test("/approved removes later and needs-design", async () => {
+  const seen = await command({
+    handler: approve,
+    body: "/approved",
+    who: "boss",
+    perms: { boss: "admin" },
+    issue: { labels: [{ name: "later" }, { name: "needs-design" }] },
+    labels: [{ name: "approved-for-pr" }],
+  });
+  assert.deepEqual(seen.removed, [{ number: 4, name: "later" }, { number: 4, name: "needs-design" }]);
 });

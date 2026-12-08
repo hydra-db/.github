@@ -1,5 +1,6 @@
 const DEFAULT_DISCORD_URL = "https://discord.gg/HcBKJHXmnu";
 const APPROVED = "approved-for-pr";
+const LATER = ["later", "needs-design"];
 const OVERRIDE = "gate-override";
 const PERMISSION_RANK = { none: 0, read: 1, triage: 1, write: 2, maintain: 2, admin: 3 };
 
@@ -12,7 +13,9 @@ const settings = (env = process.env) => ({
   gateStart: new Date(env.GATE_START || "2026-12-08T00:00:00Z"),
   maxOpenNew: parseInt(env.MAX_OPEN_PRS_NEW || "2", 10),
   maxOpen: parseInt(env.MAX_OPEN_PRS || "10", 10),
+  maxAssignedNew: parseInt(env.MAX_ASSIGNED_ISSUES_NEW || "2", 10),
   maxAssigned: parseInt(env.MAX_ASSIGNED_ISSUES || "10", 10),
+  claimDays: parseInt(env.CLAIM_DAYS || "7", 10),
   maintainerPermission: env.MAINTAINER_PERMISSION || "write",
 });
 
@@ -108,6 +111,21 @@ const isFirst = async (github, context, kind, login, number) => {
   return !found.data.items.some((item) => item.number !== number);
 };
 
+/** Tell whether an author has a merged PR in the repository.
+ * @param github (object): the Octokit client.
+ * @param context (object): the Actions context.
+ * @param login (string): the author.
+ * @return (Promise<boolean>): true after the first merged PR of the author.
+ */
+const hasMergedPr = async (github, context, login) => {
+  const { owner, repo } = context.repo;
+  const found = await github.rest.search.issuesAndPullRequests({
+    q: `repo:${owner}/${repo} is:pr is:merged author:${login}`,
+    per_page: 1,
+  });
+  return found.data.total_count > 0;
+};
+
 /** Post a comment unless the same text is already the last comment from this workflow on the item.
  * @param github (object): the Octokit client.
  * @param context (object): the Actions context.
@@ -131,9 +149,11 @@ const commentOnce = async (github, context, number, body) => {
 
 module.exports = {
   APPROVED,
+  LATER,
   OVERRIDE,
   commentOnce,
   hasLabel,
+  hasMergedPr,
   isFirst,
   loadRoster,
   maintainerCheck,

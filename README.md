@@ -12,9 +12,9 @@ repositories of the hydra-db organization.
 | `.github/workflows/pr-gate.yml` | Closes a PR from a non-maintainer that does not link an approved issue of its author or assignee. Checks the AI assistance section. Applies the open PR limit (2 before the first merged PR, 10 after). Welcomes a first PR. Posts at most one comment. |
 | `.github/workflows/issue-welcome.yml` | Welcomes the first issue of an author, with the Discord link. |
 | `.github/workflows/approve-issue.yml` | `/approved` from a maintainer adds `approved-for-pr`. |
-| `.github/workflows/self-assign.yml` | `/take` assigns the commenter to an approved issue with no assignee. |
-| `.github/workflows/stale.yml` | Closes issues that wait for the author for 14 + 7 days, and PRs with no push for 5 + 2 days after changes were requested. |
-| `.github/workflows/triage.yml` | Claude adds type and area labels, links related issues, closes clear duplicates and clear spam, and notes a PR that does not match its issue. Skips when the `ANTHROPIC_API_KEY` secret is not set. |
+| `.github/workflows/self-assign.yml` | `/take` assigns the commenter to an approved issue with no assignee. Limit: 2 assigned open issues before the first merged PR, 10 after. |
+| `.github/workflows/stale.yml` | Closes issues that wait for the author for 14 + 7 days, and PRs with no push for 5 + 2 days after changes were requested. Skips `later`, `needs-design`, `pinned` and `security`. Removes a `/take` assignment after 7 days with no open PR that links the issue. |
+| `.github/workflows/triage.yml` | Claude adds type and area labels, links related issues, closes clear duplicates and clear spam, and notes a PR that does not match its issue. Skips when the `ANTHROPIC_API_KEY` secret is not set. Only when the caller sets `hot-path-areas`: adds `hot-path` and posts one Slack message. |
 | `workflow-templates/contributors.yml` | The caller that each repository copies. It calls all the workflows above. |
 | `ISSUE_TEMPLATE/`, `PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md` | Organization defaults. GitHub uses them only in a repository that does not have its own file of the same type. |
 
@@ -36,8 +36,27 @@ this by mistake, tell us in #pr-discussion on Discord (https://discord.gg/HcBKJH
 5. In a repository that had a gate before, set `gate-start` on the `pr-gate`
    job to the date that the old gate started, so older PRs stay exempt.
 
-The organization must allow `pull_request_target` in its Actions event policy,
-and must have the `ANTHROPIC_API_KEY` organization secret for triage.
+An organization admin must:
+
+- allow `pull_request_target` in the organization Actions event policy,
+- add the `ANTHROPIC_API_KEY` organization secret for triage,
+- add the `SLACK_OSS_WEBHOOK_URL` organization secret (a Slack incoming webhook)
+  for the hot path message.
+
+Each workflow skips the step cleanly when its secret is not set.
+
+### Hot path message
+
+Only `hydra-db/hydradb` turns this on. Its caller sets `hot-path-areas` on the
+`issue-triage` and `pr-triage` jobs to the list of its hot path areas. All
+other repositories leave the input empty, and then triage never adds
+`hot-path` and never posts to Slack.
+
+When triage marks a new issue or PR as hot path, it adds the `hot-path` label
+and posts one message: the repository, a link, the title, a short summary, and
+a request to the people in `slack-mentions` to take a look. An item that
+already has the `hot-path` label never gets a second message. The webhook URL
+is never written to the log.
 
 ### Settings
 
@@ -49,7 +68,10 @@ Each reusable workflow takes `with:` inputs. Every input has a default.
 | `gate-start` | `2026-12-08T00:00:00Z` | pr-gate |
 | `max-open-prs-new` / `max-open-prs` | `2` / `10` | pr-gate |
 | `maintainer-permission` | `write` | all |
-| `max-assigned-issues` | `10` | self-assign |
+| `max-assigned-issues-new` / `max-assigned-issues` | `2` / `10` | self-assign |
+| `claim-days` | `7` | self-assign, stale |
+| `hot-path-areas` | empty (off) | triage; only hydra-db/hydradb sets it |
+| `slack-mentions` | `U0AQKN83T5K U0AGD80CPMK U0BLVS03JCW` | triage; the one place for the Slack user IDs |
 | `days-before-issue-stale` / `days-before-issue-close` | `14` / `7` | stale |
 | `days-before-pr-stale` / `days-before-pr-close` | `5` / `2` | stale |
 | `tools-ref` | `main` | all; use the same ref as in the `uses:` line |

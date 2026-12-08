@@ -146,3 +146,136 @@ test("the triage file has the item, the labels, other issues and the PR diff", (
   assert.match(text, /## #3 Old/);
   assert.match(text, /```diff\n\+x\n```/);
 });
+
+const claims = require("./claims.cjs");
+const triageApply = require("./triage-apply.cjs");
+const { slackMessage } = triageApply;
+const { withEnv } = require("./fake-github.cjs");
+
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = Date.parse("2026-12-20T00:00:00Z");
+/** Make an approved issue node as the claims query returns it.
+ * @param o (object): `assignees`, `events` ([login, iso time]) and `prs` (PR states).
+ * @return (object): the node.
+ */
+const claimIssue = ({ number = 1, assignees = ["dev"], events = [["dev", "2026-12-10T00:00:00Z"]], prs = [] } = {}) => ({
+  number,
+  assignees: { nodes: assignees.map((login) => ({ login })) },
+  closedByPullRequestsReferences: { nodes: prs.map((state) => ({ state })) },
+  timelineItems: { nodes: events.map(([login, createdAt]) => ({ createdAt, assignee: { login } })) },
+});
+
+test("a claim expires 7 days after the last assignment when no open PR links the issue", () => {
+  assert.deepEqual(claims.expiredClaims(claimIssue(), NOW, 7).map((c) => c.login), ["dev"]);
+  assert.deepEqual(claims.expiredClaims(claimIssue({ prs: ["OPEN"] }), NOW, 7), []);
+  assert.deepEqual(claims.expiredClaims(claimIssue({ prs: ["CLOSED"] }), NOW, 7).length, 1);
+  assert.deepEqual(claims.expiredClaims(claimIssue({ events: [["dev", "2026-12-01T00:00:00Z"], ["dev", "2026-12-15T00:00:00Z"]] }), NOW, 7), []);
+  assert.deepEqual(claims.expiredClaims(claimIssue({ events: [] }), NOW, 7), []);
+  assert.deepEqual(claims.expiredClaims(claimIssue({ events: [["dev", new Date(NOW - 7 * DAY + 1).toISOString()]] }), NOW, 7), []);
+});
+
+test("the claims pass unassigns non-maintainers with one comment, and keeps maintainers", async () => {
+  const issues = [claimIssue({ number: 1, events: [["dev", "2026-11-01T00:00:00Z"]] }), claimIssue({ number: 2, assignees: ["boss"], events: [["boss", "2026-11-01T00:00:00Z"]] })];
+  const f = fake({
+    perms: { boss: "write" },
+    graphql: async () => ({ repository: { issues: { nodes: issues, pageInfo: { hasNextPage: false } } } }),
+  });
+  await withEnv({ CLAIM_DAYS: "7" }, () => claims(f));
+  assert.deepEqual(f.seen.unassigned, [{ number: 1, assignees: ["dev"] }]);
+  assert.equal(f.seen.comments.length, 1);
+  assert.match(f.seen.comments[0].body, /^@dev, we removed your assignment\. No open PR links this issue 7 days after you took it\. The issue is free to `\/take` again\./);
+});
+
+test("plan sets hot path only when the caller turns it on and the item is not closed", () => {
+  const on = { ...FACTS, hotPathEnabled: true };
+  const hot = plan(answer({ hot_path: true, hot_path_summary: "a\nb\n\nc\nd" }), on);
+  assert.equal(hot.hotPath, true);
+  assert.equal(hot.summary, "a\nb\nc");
+  assert.equal(plan(answer({ hot_path: true }), FACTS).hotPath, false);
+  assert.equal(plan(answer({ hot_path: true, close: "spam" }), on).hotPath, false);
+  assert.deepEqual(plan(answer({ labels: ["hot-path", "later", "bug"] }), { ...on, labels: [...FACTS.labels, "hot-path", "later"] }).labels, ["bug"]);
+});
+
+test("the Slack message escapes item text and tags the configured people", () => {
+  const m = slackMessage({
+    repo: "hydra-db/hydradb",
+    kind: "issue",
+    number: 5,
+    url: "https://github.com/hydra-db/hydradb/issues/5",
+    title: "Slow <!channel> & scan",
+    summary: "Scans are slow.\n<@U999> is on the hot path.",
+    mentions: ["U0AQKN83T5K", "U0AGD80CPMK"],
+  });
+  assert.equal(
+    m.text,
+    "Hot path issue in hydra-db/hydradb: <https://github.com/hydra-db/hydradb/issues/5|#5 Slow &lt;!channel&gt; &amp; scan>\n" +
+      "Scans are slow.\n&lt;@U999&gt; is on the hot path.\n<@U0AQKN83T5K> <@U0AGD80CPMK> please take a look.",
+  );
+});
+
+/** Run triage apply on issue #10 with a mocked Slack webhook.
+ * @param o (object): `env` values, `labels` already on the item, and `status` of the webhook answer.
+ * @return (Promise<object>): the record of writes plus `posts`, the webhook calls.
+ */
+const applyHot = async ({ env = {}, labels = [], status = 200 } = {}) => {
+  const f = fake({
+    labels: [{ name: "bug" }],
+    issues: { 10: { title: "Slow scan", html_url: "https://github.com/hydra-db/hydradb/issues/10", user: { login: "newbie" }, labels } },
+    payload: { issue: { number: 10 } },
+  });
+  const posts = [];
+  const saved = global.fetch;
+  global.fetch = async (url, init) => {
+    posts.push({ url, body: JSON.parse(init.body) });
+    return { ok: status < 300, status };
+  };
+  try {
+    await withEnv(
+      {
+        TRIAGE_RESULT: answer({ labels: ["bug"], hot_path: true, hot_path_summary: "Scans are slow." }),
+        HOT_PATH_AREAS: "storage",
+        SLACK_MENTIONS: "U0AQKN83T5K U0AGD80CPMK U0BLVS03JCW",
+        SLACK_OSS_WEBHOOK_URL: "https://hooks.example.test/secret-path",
+        ...env,
+      },
+      () => triageApply(f),
+    );
+  } finally {
+    global.fetch = saved;
+  }
+  return { ...f.seen, posts };
+};
+
+test("a hot path item gets the label and exactly one Slack message", async () => {
+  const seen = await applyHot();
+  assert.deepEqual(seen.labels, [{ number: 10, labels: ["bug"] }, { number: 10, labels: ["hot-path"] }]);
+  assert.equal(seen.posts.length, 1);
+  assert.equal(seen.posts[0].url, "https://hooks.example.test/secret-path");
+  assert.match(seen.posts[0].body.text, /<@U0AQKN83T5K> <@U0AGD80CPMK> <@U0BLVS03JCW> please take a look\.$/);
+  assert.ok(!seen.logs.join("\n").includes("secret-path"));
+});
+
+test("no second Slack message when the item already has the hot-path label", async () => {
+  const seen = await applyHot({ labels: [{ name: "hot-path" }] });
+  assert.equal(seen.posts.length, 0);
+  assert.deepEqual(seen.labels, [{ number: 10, labels: ["bug"] }]);
+});
+
+test("hot path is off when the caller does not set hot-path-areas", async () => {
+  const seen = await applyHot({ env: { HOT_PATH_AREAS: "" } });
+  assert.equal(seen.posts.length, 0);
+  assert.deepEqual(seen.labels, [{ number: 10, labels: ["bug"] }]);
+});
+
+test("a missing webhook secret skips Slack and still adds the label", async () => {
+  const seen = await applyHot({ env: { SLACK_OSS_WEBHOOK_URL: "" } });
+  assert.equal(seen.posts.length, 0);
+  assert.deepEqual(seen.labels.at(-1), { number: 10, labels: ["hot-path"] });
+  assert.ok(seen.logs.includes("SLACK_OSS_WEBHOOK_URL is not set. Slack message skipped."));
+});
+
+test("a Slack error is logged without the webhook URL", async () => {
+  const seen = await applyHot({ status: 500 });
+  assert.ok(seen.logs.includes("Slack webhook answered HTTP 500."));
+  assert.ok(!seen.logs.join("\n").includes("secret-path"));
+});

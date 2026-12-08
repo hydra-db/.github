@@ -3,6 +3,7 @@ const {
   OVERRIDE,
   commentOnce,
   hasLabel,
+  hasMergedPr,
   isFirst,
   loadRoster,
   maintainerCheck,
@@ -145,11 +146,7 @@ const run = async ({ github, context, core }) => {
   if (!closing && !AI_SECTION.test(pr.body || "")) reasons.push(AI_REASON);
 
   if (!closing && !maintainer && !pr.draft && CAP_ACTIONS.includes(action)) {
-    const merged = await github.rest.search.issuesAndPullRequests({
-      q: `repo:${owner}/${repo} is:pr is:merged author:${author}`,
-      per_page: 1,
-    });
-    const max = merged.data.total_count > 0 ? s.maxOpen : s.maxOpenNew;
+    const max = (await hasMergedPr(github, context, author)) ? s.maxOpen : s.maxOpenNew;
     const open = await github.paginate(github.rest.search.issuesAndPullRequests, {
       q: `repo:${owner}/${repo} is:pr is:open -is:draft author:${author}`,
       per_page: 100,

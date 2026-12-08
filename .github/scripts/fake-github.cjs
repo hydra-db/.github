@@ -15,7 +15,7 @@ const fake = ({
   graphql = async () => ({}),
   payload = {},
 } = {}) => {
-  const seen = { comments: [], closed: [], labels: [], removed: [], assigned: [], reactions: [], created: [], updates: [], outputs: {}, failed: [] };
+  const seen = { comments: [], closed: [], labels: [], removed: [], assigned: [], unassigned: [], reactions: [], created: [], updates: [], outputs: {}, failed: [], logs: [] };
   const list = (r) => (Array.isArray(r.data) ? r.data : r.data.items);
   const paginate = async (method, params) => list(await method(params));
   paginate.iterator = async function* (method, params) {
@@ -59,13 +59,17 @@ const fake = ({
           if (!labels.some((l) => l.name === name)) throw notFound();
           return { data: { name } };
         },
-        createLabel: async ({ name }) => seen.created.push(name),
+        createLabel: async ({ name }) => {
+          if (labels.some((l) => l.name === name)) throw Object.assign(new Error("exists"), { status: 422 });
+          seen.created.push(name);
+        },
         listLabelsForRepo: async () => ({ data: labels }),
         listForRepo: async ({ assignee }) => ({
           data: Object.entries(issues)
             .map(([n, i]) => ({ number: Number(n), assignees: [], ...i }))
             .filter((i) => !assignee || i.assignees.some((a) => a.login === assignee)),
         }),
+        removeAssignees: async ({ issue_number, assignees }) => seen.unassigned.push({ number: issue_number, assignees }),
         addAssignees: async ({ issue_number, assignees }) => {
           seen.assigned.push({ number: issue_number, assignees });
           issues[issue_number].assignees = [...(issues[issue_number].assignees || []), ...assignees.map((login) => ({ login }))];
@@ -85,9 +89,9 @@ const fake = ({
     payload: { repository: { default_branch: "main" }, ...payload },
   };
   const core = {
-    info: () => {},
-    notice: () => {},
-    warning: () => {},
+    info: (m) => seen.logs.push(m),
+    notice: (m) => seen.logs.push(m),
+    warning: (m) => seen.logs.push(m),
     setOutput: (k, v) => (seen.outputs[k] = v),
     setFailed: (m) => seen.failed.push(m),
   };

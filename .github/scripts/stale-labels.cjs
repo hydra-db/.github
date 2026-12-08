@@ -8,6 +8,8 @@ const LABELS = {
   [HAS_OPEN_PR]: { color: "1D76DB", description: "An assignee has an open PR for this approved issue. The stale bot skips it." },
   [WAITING]: { color: "FBCA04", description: "A maintainer replied last. The stale bot closes it if the author does not reply." },
   [CHANGES]: { color: "D93F0B", description: "Changes were requested and there is no push since. The stale bot closes it." },
+  later: { color: "C5DEF5", description: "Valid, but we do not want it now. The stale bot skips it." },
+  "needs-design": { color: "C5DEF5", description: "Valid, but it needs a design first. The stale bot skips it." },
 };
 
 const ISSUES_QUERY = `query($owner: String!, $repo: String!, $after: String) {

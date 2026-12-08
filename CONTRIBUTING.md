@@ -23,9 +23,19 @@ open an issue  ->  maintainer comments /approved  ->  open a PR  ->  review and 
    `/approved`, and the issue gets the `approved-for-pr` label.
 3. Open a PR that links the issue with `Closes #123` in the description.
 
+`/approved` means that we want the change now. An issue with the `later` or
+`needs-design` label is valid, but we do not want a PR for it now. The stale
+bot does not close these issues.
+
 Only the issue author or an assignee of the issue can open the PR for it. To
 work on an approved issue that has no assignee, comment `/take` on the issue.
-The bot assigns it to you. You can hold up to 10 assigned open issues.
+The bot assigns it to you. `/take` works only on issues with the
+`approved-for-pr` label.
+
+- You can hold 2 assigned open issues until your first PR is merged in the
+  repository. After that, the limit is 10.
+- Open a PR that links the issue within 7 days of `/take`. If not, the bot
+  removes your assignment, and the issue is free to `/take` again.
 
 A maintainer is a person with write access to the repository, or a person in
 the `maintainers` list of the repository's `.github/vouched.json`.
@@ -63,7 +73,8 @@ A bot runs each day.
 - **PRs.** When a reviewer requested changes and there is no new commit for 5
   days, the bot marks the PR `stale`. If there is still no push after 2 more
   days, the bot closes it.
-- Items with the `pinned` or `security` label are never closed.
+- Items with the `later`, `needs-design`, `pinned` or `security` label are
+  never closed.
 
 Any reply or push removes the `stale` label.
 

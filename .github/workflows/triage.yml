@@ -5,8 +5,11 @@ name: Triage
 # the repository labels and the other issues to a file. Claude can only read
 # that file and returns JSON. It never sees PR code as a checkout and cannot run commands.
 # Job "apply" checks the JSON against fixed rules and then adds labels, posts
-# one comment, and closes only clear duplicates or clear spam.
+# one comment, and closes only clear duplicates or clear spam. When the caller
+# sets hot-path-areas (only hydra-db/hydradb) and Claude marks the item as hot
+# path, it adds the hot-path label and posts one Slack message.
 # When the ANTHROPIC_API_KEY secret is not set, both jobs skip.
+# When the SLACK_OSS_WEBHOOK_URL secret is not set, the Slack message is skipped.
 
 on:
   workflow_call:
@@ -20,8 +23,20 @@ on:
       maintainer-permission:
         type: string
         default: write
+      hot-path-areas:
+        description: >-
+          The parts of this repository that are hot paths, in plain words or paths. Empty (the default)
+          turns off the hot-path label and the Slack message. Only hydra-db/hydradb sets it.
+        type: string
+        default: ""
+      slack-mentions:
+        description: Slack user IDs to tag in the hot path message, separated by spaces.
+        type: string
+        default: U0AQKN83T5K U0AGD80CPMK U0BLVS03JCW
     secrets:
       ANTHROPIC_API_KEY:
+        required: false
+      SLACK_OSS_WEBHOOK_URL:
         required: false
 
 permissions: {}
@@ -91,6 +106,8 @@ jobs:
             - pr_matches_issue: for a pull request, false only when the changed files clearly do not do what the
               linked issue asks. true when they match. null for an issue or when there is no linked issue.
             - pr_note: when pr_matches_issue is false, one or two short sentences that say what does not match. Else "".
+            ${{ inputs.hot-path-areas != '' && format('- hot_path: true only when the item clearly reports a problem in, or changes, one of these hot path areas: {0}. Else false.', inputs.hot-path-areas) || '- hot_path: always false.' }}
+            ${{ inputs.hot-path-areas != '' && '- hot_path_summary: when hot_path is true, 2 or 3 short lines: the problem, and why it is on a hot path. Else "".' || '- hot_path_summary: always "".' }}
             - reason: one short sentence for the log.
 
             Do not ask for reproduction steps, logs or versions. The issue form already requires them.
@@ -98,7 +115,7 @@ jobs:
             --max-turns 6
             --allowedTools Read
             --disallowedTools Bash,Edit,MultiEdit,Write,NotebookEdit,WebFetch,WebSearch,Task
-            --json-schema '{"type":"object","additionalProperties":false,"required":["labels","close","duplicate_of","related","pr_matches_issue","pr_note","reason"],"properties":{"labels":{"type":"array","items":{"type":"string"}},"close":{"type":"string","enum":["none","duplicate","spam"]},"duplicate_of":{"type":["integer","null"]},"related":{"type":"array","items":{"type":"integer"}},"pr_matches_issue":{"type":["boolean","null"]},"pr_note":{"type":"string"},"reason":{"type":"string"}}}'
+            --json-schema '{"type":"object","additionalProperties":false,"required":["labels","close","duplicate_of","related","pr_matches_issue","pr_note","hot_path","hot_path_summary","reason"],"properties":{"labels":{"type":"array","items":{"type":"string"}},"close":{"type":"string","enum":["none","duplicate","spam"]},"duplicate_of":{"type":["integer","null"]},"related":{"type":"array","items":{"type":"integer"}},"pr_matches_issue":{"type":["boolean","null"]},"pr_note":{"type":"string"},"hot_path":{"type":"boolean"},"hot_path_summary":{"type":"string"},"reason":{"type":"string"}}}'
 
   apply:
     needs: analyze
@@ -121,6 +138,9 @@ jobs:
           TRIAGE_RESULT: ${{ needs.analyze.outputs.result }}
           DISCORD_URL: ${{ inputs.discord-url }}
           MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+          HOT_PATH_AREAS: ${{ inputs.hot-path-areas }}
+          SLACK_MENTIONS: ${{ inputs.slack-mentions }}
+          SLACK_OSS_WEBHOOK_URL: ${{ secrets.SLACK_OSS_WEBHOOK_URL }}
         with:
           script: |
             await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/triage-apply.cjs`)({ github, context, core });

@@ -4,7 +4,9 @@ name: Stale
 # then actions/stale warns and closes:
 # - issues with waiting-for-author (a maintainer replied last) after 14 + 7 days,
 # - PRs with changes-requested (no push since the request) after 5 + 2 days.
-# Items with has-open-pr, pinned or security are never closed.
+# Items with has-open-pr, later, needs-design, pinned or security are never closed.
+# It also removes a non-maintainer from an approved issue when no open PR links
+# the issue claim-days after the assignment.
 
 on:
   workflow_call:
@@ -18,6 +20,10 @@ on:
       maintainer-permission:
         type: string
         default: write
+      claim-days:
+        description: Days after /take before the assignment is removed when no open PR links the issue.
+        type: number
+        default: 7
       days-before-issue-stale:
         type: number
         default: 14
@@ -58,6 +64,13 @@ jobs:
         with:
           script: |
             await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/stale-labels.cjs`)({ github, context, core });
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
+          CLAIM_DAYS: ${{ inputs.claim-days }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/claims.cjs`)({ github, context, core });
 
   stale:
     needs: labels
@@ -70,8 +83,8 @@ jobs:
         with:
           only-issue-labels: waiting-for-author
           only-pr-labels: changes-requested
-          exempt-issue-labels: has-open-pr,pinned,security
-          exempt-pr-labels: pinned,security
+          exempt-issue-labels: has-open-pr,later,needs-design,pinned,security
+          exempt-pr-labels: later,needs-design,pinned,security
           days-before-issue-stale: ${{ inputs.days-before-issue-stale }}
           days-before-issue-close: ${{ inputs.days-before-issue-close }}
           days-before-pr-stale: ${{ inputs.days-before-pr-stale }}
