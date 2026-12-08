@@ -44,14 +44,18 @@ test("no gate workflow checks out or runs code from the PR", () => {
   }
 });
 
-test("the Claude job has a read-only token and only the Read tool", () => {
+test("the triage model step has a read-only token, no action with tools, and only the OpenRouter key", () => {
   const text = read("triage.yml");
   const analyze = text.split("  apply:")[0];
   assert.doesNotMatch(analyze, /^      [a-z-]+: write$/m);
-  assert.match(analyze, /--allowedTools Read\n/);
-  assert.match(analyze, /--disallowedTools Bash,/);
-  assert.match(analyze, /if: steps\.key\.outputs\.present == 'true'/);
+  assert.doesNotMatch(text, /claude-code-action|ANTHROPIC_API_KEY/);
+  assert.match(analyze, /- id: model\n\s+if: steps\.key\.outputs\.present == 'true' && steps\.collect\.outputs\.skip == 'false'/);
+  assert.match(analyze, /scripts\/triage-model\.cjs`\)\(\{ core \}\)/);
+  assert.match(analyze, /OPENROUTER_API_KEY: \$\{\{ secrets\.OPENROUTER_API_KEY \}\}/);
+  assert.match(analyze, /TRIAGE_MODEL: \$\{\{ vars\.TRIAGE_MODEL \}\}/);
+  assert.match(analyze, /result: \$\{\{ steps\.model\.outputs\.answer \}\}/);
   assert.doesNotMatch(analyze, /SLACK_OSS_WEBHOOK_URL: \$\{\{ secrets/);
+  assert.doesNotMatch(text.split("  apply:")[1], /OPENROUTER_API_KEY/);
   assert.match(text, /hot-path-areas:\n(?:.*\n)*? {8}default: ""/);
 });
 

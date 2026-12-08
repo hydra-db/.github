@@ -15,7 +15,7 @@ repositories of the hydra-db organization.
 | `.github/workflows/self-assign.yml` | `/take` assigns the commenter to an approved issue with no assignee. Limit: 2 assigned open issues before the first merged PR, 10 after. |
 | `.github/workflows/stale.yml` | Runs each hour. Sets `waiting-on-author` (an issue where a maintainer replied last, or a PR with a change request on its head commit), `waiting-on-review`, and `needs-rebase` (with one comment) when a PR has merge conflicts. Closes only `waiting-on-author` items: issues after 14 + 7 days, PRs after 5 + 2 days. Skips `later`, `needs-design`, `pinned` and `security`. Removes a `/take` assignment after 7 days with no open PR that links the issue. Locks closed issues and PRs after 30 days with no activity. |
 | `.github/workflows/metrics.yml` | Once a month, when the caller sets `enabled: true`: an issue labeled `metrics` with last month's time to first response, time to close, and the open backlog. Off by default. |
-| `.github/workflows/triage.yml` | Claude adds type and area labels, links related issues, closes clear duplicates, clear spam and clear usage questions (with the Discord link), and notes a PR that does not match its issue. Skips when the `ANTHROPIC_API_KEY` secret is not set. Possible security problems (every repository): adds `security`, posts a note that asks for private reporting, never closes, and posts one Slack message that starts with `<!channel>`. Only when the caller sets `hot-path-areas`: adds `hot-path` and tags `slack-mentions` in that same one message. |
+| `.github/workflows/triage.yml` | A model on OpenRouter (default `deepseek/deepseek-v4.1-flash`, a low-cost model) adds type and area labels, links related issues, closes clear duplicates, clear spam and clear usage questions (with the Discord link), and notes a PR that does not match its issue. Skips when the `OPENROUTER_API_KEY` secret is not set. Set the `TRIAGE_MODEL` repository or organization variable to use a different model. Possible security problems (every repository): adds `security`, posts a note that asks for private reporting, never closes, and posts one Slack message that starts with `<!channel>`. Only when the caller sets `hot-path-areas`: adds `hot-path` and tags `slack-mentions` in that same one message. |
 | `.github/workflows/release-credits.yml` | On a published release: adds "Thanks to our contributors" to the release notes with each merged PR of a non-maintainer since the previous release, and marks first contributions. A rerun replaces the section. Posts the same list to Discord once when `DISCORD_RELEASE_WEBHOOK_URL` is set. |
 | `workflow-templates/contributors.yml` | The caller that each repository copies. It calls all the workflows above. |
 | `ISSUE_TEMPLATE/`, `PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md` | Organization defaults. GitHub uses them only in a repository that does not have its own file of the same type. |
@@ -51,7 +51,7 @@ this by mistake, tell us in #pr-discussion on Discord (https://discord.gg/HcBKJH
 An organization admin must:
 
 - allow `pull_request_target` in the organization Actions event policy,
-- add the `ANTHROPIC_API_KEY` organization secret for triage,
+- add the `OPENROUTER_API_KEY` organization secret for triage,
 - add the `SLACK_OSS_WEBHOOK_URL` organization secret (a Slack incoming webhook)
   for the security and hot path messages,
 - optional: add the `DISCORD_RELEASE_WEBHOOK_URL` secret (a Discord webhook)
@@ -120,5 +120,9 @@ Each reusable workflow takes `with:` inputs. Every input has a default.
 - `workflows.test.cjs` checks that third-party actions are pinned to full SHAs,
   that each job sets its own `permissions:`, and that checkouts load only this
   repository.
-- The triage `analyze` job has a read-only token, and Claude has only the
-  `Read` tool. The `apply` job validates the JSON answer before it writes.
+- The triage `analyze` job has a read-only token. `triage-collect.cjs` writes
+  the item, the labels and up to 400 other issues to a file.
+  `triage-model.cjs` sends that file to OpenRouter with no tools, a strict
+  JSON schema, temperature 0 and only zero-data-retention providers, and
+  tries once more on bad output. The `apply` job validates the JSON answer
+  against fixed rules before it writes.
