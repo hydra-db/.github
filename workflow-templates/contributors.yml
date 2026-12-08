@@ -10,6 +10,8 @@ on:
     types: [opened]
   issue_comment:
     types: [created]
+  release:
+    types: [published]
   schedule:
     - cron: "23 * * * *"
     - cron: "41 5 1 * *"
@@ -83,3 +85,11 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
+
+  release-credits:
+    if: github.event_name == 'release'
+    uses: hydra-db/.github/.github/workflows/release-credits.yml@main
+    permissions:
+      contents: write
+      pull-requests: read
+    secrets: inherit

@@ -16,6 +16,7 @@ repositories of the hydra-db organization.
 | `.github/workflows/stale.yml` | Runs each hour. Sets `waiting-on-author` (an issue where a maintainer replied last, or a PR with a change request on its head commit), `waiting-on-review`, and `needs-rebase` (with one comment) when a PR has merge conflicts. Closes only `waiting-on-author` items: issues after 14 + 7 days, PRs after 5 + 2 days. Skips `later`, `needs-design`, `pinned` and `security`. Removes a `/take` assignment after 7 days with no open PR that links the issue. Locks closed issues and PRs after 30 days with no activity. |
 | `.github/workflows/metrics.yml` | Once a month, when the caller sets `enabled: true`: an issue labeled `metrics` with last month's time to first response, time to close, and the open backlog. Off by default. |
 | `.github/workflows/triage.yml` | Claude adds type and area labels, links related issues, closes clear duplicates, clear spam and clear usage questions (with the Discord link), and notes a PR that does not match its issue. Skips when the `ANTHROPIC_API_KEY` secret is not set. Possible security problems (every repository): adds `security`, posts a note that asks for private reporting, never closes, and posts one Slack message that starts with `<!channel>`. Only when the caller sets `hot-path-areas`: adds `hot-path` and tags `slack-mentions` in that same one message. |
+| `.github/workflows/release-credits.yml` | On a published release: adds "Thanks to our contributors" to the release notes with each merged PR of a non-maintainer since the previous release, and marks first contributions. A rerun replaces the section. Posts the same list to Discord once when `DISCORD_RELEASE_WEBHOOK_URL` is set. |
 | `workflow-templates/contributors.yml` | The caller that each repository copies. It calls all the workflows above. |
 | `ISSUE_TEMPLATE/`, `PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md` | Organization defaults. GitHub uses them only in a repository that does not have its own file of the same type. |
 
@@ -53,6 +54,8 @@ An organization admin must:
 - add the `ANTHROPIC_API_KEY` organization secret for triage,
 - add the `SLACK_OSS_WEBHOOK_URL` organization secret (a Slack incoming webhook)
   for the security and hot path messages,
+- optional: add the `DISCORD_RELEASE_WEBHOOK_URL` secret (a Discord webhook)
+  for the release credits message,
 - turn on private vulnerability reporting for the public repositories, so that
   the **Report a vulnerability** button works.
 

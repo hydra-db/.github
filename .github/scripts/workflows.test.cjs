@@ -10,7 +10,7 @@ const reusable = files.filter((f) => read(f).includes("workflow_call:"));
 const caller = readFileSync(join(__dirname, "../../workflow-templates/contributors.yml"), "utf8");
 
 test("every reusable workflow is listed in the caller template", () => {
-  assert.equal(reusable.length, 7);
+  assert.equal(reusable.length, 8);
   for (const f of reusable) assert.match(caller, new RegExp(`hydra-db/\\.github/\\.github/workflows/${f}@main`), f);
 });
 

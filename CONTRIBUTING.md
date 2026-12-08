@@ -118,6 +118,12 @@ issues that look related. It adds the `security` label to possible security
 problems. It closes only clear duplicates and clear spam. For a
 PR, it can post a short note when the change does not match the linked issue.
 
+## Release credits
+
+Each release lists the merged PRs of contributors since the previous release,
+under "Thanks to our contributors". Your first merged PR is marked as your
+first contribution.
+
 ## Security
 
 Do not open a public issue for a vulnerability. Report it privately with
