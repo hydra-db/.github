@@ -103,7 +103,7 @@ test("the label pass marks issues that wait for the author and PRs that wait for
   ]);
 });
 
-const FACTS = { kind: "issue", number: 10, labels: ["bug", "area: cli", "approved-for-pr"], issues: { 3: { pr: false }, 4: { pr: true }, 5: { pr: false } }, maintainer: false };
+const FACTS = { kind: "issue", number: 10, labels: ["bug", "area: cli", "approved-for-pr"], issues: { 3: { pr: false, open: true }, 4: { pr: true, open: true }, 5: { pr: false, open: true }, 6: { pr: false, open: false }, 12: { pr: false, open: true } }, maintainer: false };
 const answer = (o) => JSON.stringify({ labels: [], close: "none", duplicate_of: null, related: [], pr_matches_issue: null, pr_note: "", reason: "r", ...o });
 
 test("plan keeps only labels that exist and that triage may set", () => {
@@ -117,6 +117,15 @@ test("plan closes a duplicate only of a real other issue", () => {
   assert.equal(plan(answer({ close: "duplicate", duplicate_of: 10 }), FACTS).close, "none");
   assert.equal(plan(answer({ close: "duplicate", duplicate_of: 99 }), FACTS).close, "none");
   assert.equal(plan(answer({ close: "duplicate", duplicate_of: 3 }), { ...FACTS, kind: "pr" }).close, "none");
+});
+
+test("plan closes a duplicate only of an older open issue, and links the others as related", () => {
+  // #6 is closed: it may itself be a duplicate of this issue. #12 is newer than this issue (#10).
+  for (const n of [6, 12]) {
+    const p = plan(answer({ close: "duplicate", duplicate_of: n }), FACTS);
+    assert.equal(p.close, "none");
+    assert.deepEqual(p.related, [n]);
+  }
 });
 
 test("plan never closes an item of a maintainer and ignores unknown close values", () => {

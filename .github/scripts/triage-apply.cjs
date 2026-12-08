@@ -28,7 +28,7 @@ const PROTECTED = new Set([
 
 /** Parse the model answer and keep only what the rules allow.
  * @param raw (string): the structured output of the triage step.
- * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean }), `maintainer` (boolean), `trusted` (boolean, never closed as spam), `hotPathEnabled` (boolean),
+ * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean, open: boolean }), `maintainer` (boolean), `trusted` (boolean, never closed as spam), `hotPathEnabled` (boolean),
  *   `itemSecurity` (boolean, the item already has the security label).
  * @return (object|null): `labels`, `close` ("none", "duplicate", "spam" or "question"), `duplicateOf`, `related`, `note`, `security`,
  *   `securitySummary`, `hotPath`, `summary`; null when the answer is not usable. A security item is never closed and gets no free text note.
@@ -49,7 +49,9 @@ const plan = (raw, facts) => {
   const security = r.security === true || !!facts.itemSecurity;
   let close = "none";
   if (!security && !facts.maintainer && !facts.trusted && r.close === "spam") close = "spam";
-  if (!security && !facts.maintainer && r.close === "duplicate" && duplicateOf) close = "duplicate";
+  // Close only as a duplicate of an older issue that is still open. A closed target may itself be a duplicate of this one.
+  const canCloseAsDuplicate = duplicateOf && facts.issues[duplicateOf].open && duplicateOf < facts.number;
+  if (!security && !facts.maintainer && r.close === "duplicate" && canCloseAsDuplicate) close = "duplicate";
   if (!security && !facts.maintainer && r.close === "question" && facts.kind === "issue") close = "question";
   const related = [...new Set(Array.isArray(r.related) ? r.related : [])]
     .filter((n) => isIssue(n) && n !== duplicateOf)
@@ -179,7 +181,7 @@ const run = async ({ github, context, core }) => {
   const issues = {};
   for (const n of referencedNumbers(process.env.TRIAGE_RESULT || "")) {
     const got = await github.rest.issues.get({ owner, repo, issue_number: n }).catch(() => null);
-    if (got) issues[n] = { pr: !!got.data.pull_request };
+    if (got) issues[n] = { pr: !!got.data.pull_request, open: got.data.state === "open" };
   }
   const roster = await loadRoster(github, context, core);
   const isMaintainer = maintainerCheck(github, context, roster, s.maintainerPermission);
