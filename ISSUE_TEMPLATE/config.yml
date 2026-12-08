@@ -3,6 +3,6 @@ contact_links:
   - name: Discord
     url: https://discord.gg/HcBKJHXmnu
     about: Ask a question, or discuss an issue or a PR in #pr-discussion.
-  - name: Report a security vulnerability
+  - name: Report a vulnerability
     url: https://github.com/hydra-db/.github/blob/main/SECURITY.md
-    about: Do not open a public issue for a vulnerability. Follow the security policy.
+    about: Do not open a public issue for a vulnerability. Report it privately from the Security tab of the repository.

@@ -81,12 +81,19 @@ Any reply or push removes the `stale` label.
 ## Triage
 
 A bot reads each new issue and PR. It adds type and area labels, and it links
-issues that look related. It closes only clear duplicates and clear spam. For a
+issues that look related. It adds the `security` label to possible security
+problems. It closes only clear duplicates and clear spam. For a
 PR, it can post a short note when the change does not match the linked issue.
 
 ## Security
 
-Do not open a public issue for a vulnerability. Read [SECURITY.md](SECURITY.md).
+Do not open a public issue for a vulnerability. Report it privately with
+**Report a vulnerability** on the **Security** tab of the repository. Read
+[SECURITY.md](SECURITY.md).
+
+When triage finds that a new issue or PR may be about a security problem, the
+bot adds the `security` label and posts a note that asks for private
+reporting. It never closes such an item, and it tells the team at once.
 
 ## Code of conduct
 

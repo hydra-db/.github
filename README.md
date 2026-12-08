@@ -14,7 +14,7 @@ repositories of the hydra-db organization.
 | `.github/workflows/approve-issue.yml` | `/approved` from a maintainer adds `approved-for-pr`. |
 | `.github/workflows/self-assign.yml` | `/take` assigns the commenter to an approved issue with no assignee. Limit: 2 assigned open issues before the first merged PR, 10 after. |
 | `.github/workflows/stale.yml` | Closes issues that wait for the author for 14 + 7 days, and PRs with no push for 5 + 2 days after changes were requested. Skips `later`, `needs-design`, `pinned` and `security`. Removes a `/take` assignment after 7 days with no open PR that links the issue. |
-| `.github/workflows/triage.yml` | Claude adds type and area labels, links related issues, closes clear duplicates and clear spam, and notes a PR that does not match its issue. Skips when the `ANTHROPIC_API_KEY` secret is not set. Only when the caller sets `hot-path-areas`: adds `hot-path` and posts one Slack message. |
+| `.github/workflows/triage.yml` | Claude adds type and area labels, links related issues, closes clear duplicates and clear spam, and notes a PR that does not match its issue. Skips when the `ANTHROPIC_API_KEY` secret is not set. Possible security problems (every repository): adds `security`, posts a note that asks for private reporting, never closes, and posts one Slack message that starts with `<!channel>`. Only when the caller sets `hot-path-areas`: adds `hot-path` and tags `slack-mentions` in that same one message. |
 | `workflow-templates/contributors.yml` | The caller that each repository copies. It calls all the workflows above. |
 | `ISSUE_TEMPLATE/`, `PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md` | Organization defaults. GitHub uses them only in a repository that does not have its own file of the same type. |
 
@@ -41,9 +41,26 @@ An organization admin must:
 - allow `pull_request_target` in the organization Actions event policy,
 - add the `ANTHROPIC_API_KEY` organization secret for triage,
 - add the `SLACK_OSS_WEBHOOK_URL` organization secret (a Slack incoming webhook)
-  for the hot path message.
+  for the security and hot path messages,
+- turn on private vulnerability reporting for the public repositories, so that
+  the **Report a vulnerability** button works.
 
 Each workflow skips the step cleanly when its secret is not set.
+
+### Security message
+
+This is on in every repository. When triage finds that a new issue or PR may be
+about a security problem (a credential leak, an auth bypass, an injection,
+remote code execution, data exposure, a vulnerable dependency), it adds the
+`security` label, posts a short note that asks for private reporting, and
+posts one Slack message that starts with `<!channel>`. The bot never closes
+such an item and never repeats the details in its comment. An item that
+already has the `security` label never gets a second message.
+
+The organization `ISSUE_TEMPLATE/config.yml` cannot link to the advisories page
+of each repository, so its "Report a vulnerability" link opens SECURITY.md. A
+repository with its own `config.yml` can link to
+`https://github.com/hydra-db/<repository>/security/advisories/new`.
 
 ### Hot path message
 
@@ -54,7 +71,8 @@ other repositories leave the input empty, and then triage never adds
 
 When triage marks a new issue or PR as hot path, it adds the `hot-path` label
 and posts one message: the repository, a link, the title, a short summary, and
-a request to the people in `slack-mentions` to take a look. An item that
+a request to the people in `slack-mentions` to take a look. If the item is
+also a security item, the one message has `<!channel>` and the tags. An item that
 already has the `hot-path` label never gets a second message. The webhook URL
 is never written to the log.
 

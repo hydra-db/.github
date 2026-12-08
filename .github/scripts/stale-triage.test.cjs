@@ -203,6 +203,7 @@ test("the Slack message escapes item text and tags the configured people", () =>
     number: 5,
     url: "https://github.com/hydra-db/hydradb/issues/5",
     title: "Slow <!channel> & scan",
+    hotPath: true,
     summary: "Scans are slow.\n<@U999> is on the hot path.",
     mentions: ["U0AQKN83T5K", "U0AGD80CPMK"],
   });
@@ -278,4 +279,65 @@ test("a Slack error is logged without the webhook URL", async () => {
   const seen = await applyHot({ status: 500 });
   assert.ok(seen.logs.includes("Slack webhook answered HTTP 500."));
   assert.ok(!seen.logs.join("\n").includes("secret-path"));
+});
+
+test("plan marks security, never closes it, and drops the free text note", () => {
+  const pr = { ...FACTS, kind: "pr" };
+  const p = plan(answer({ security: true, security_summary: "Token in logs.\nSecond.\nThird.", close: "spam", pr_matches_issue: false, pr_note: "x" }), pr);
+  assert.equal(p.security, true);
+  assert.equal(p.close, "none");
+  assert.equal(p.note, "");
+  assert.equal(p.securitySummary, "Token in logs.\nSecond.");
+  assert.equal(plan(answer({ security: true, close: "duplicate", duplicate_of: 3 }), FACTS).close, "none");
+  assert.deepEqual(plan(answer({ labels: ["security", "bug"] }), { ...FACTS, labels: [...FACTS.labels, "security"] }).labels, ["bug"]);
+});
+
+test("the security comment points to private reporting and has no model text", () => {
+  const body = commentFor({ close: "none", related: [], note: "", security: true }, "issue", "u");
+  assert.match(body, /^This issue may be about a security problem\. Do not post more details about it here\./);
+  assert.match(body, /\*\*Report a vulnerability\*\* on the \*\*Security\*\* tab/);
+  assert.match(body, /SECURITY\.md/);
+});
+
+test("the security Slack message starts with <!channel> and tags people only for hot path", () => {
+  const base = { repo: "hydra-db/x", kind: "issue", number: 5, url: "https://u/5", title: "Leak", securitySummary: "Token in logs.", summary: "Write path.", mentions: ["U0AQKN83T5K"] };
+  assert.equal(
+    slackMessage({ ...base, security: true, hotPath: false }).text,
+    "<!channel> Security issue in hydra-db/x: <https://u/5|#5 Leak>\nToken in logs.\nPlease take a look.",
+  );
+  assert.equal(
+    slackMessage({ ...base, security: true, hotPath: true }).text,
+    "<!channel> Security and hot path issue in hydra-db/x: <https://u/5|#5 Leak>\nToken in logs.\nWrite path.\n<@U0AQKN83T5K> please take a look.",
+  );
+});
+
+test("a security item in any repository gets the label, the note and one <!channel> message, and stays open", async () => {
+  const seen = await applyHot({
+    env: { HOT_PATH_AREAS: "", TRIAGE_RESULT: answer({ security: true, security_summary: "Token in logs.", close: "spam" }) },
+  });
+  assert.deepEqual(seen.labels, [{ number: 10, labels: ["security"] }]);
+  assert.equal(seen.posts.length, 1);
+  assert.match(seen.posts[0].body.text, /^<!channel> Security issue in hydra-db\/sandbox: /);
+  assert.ok(!seen.posts[0].body.text.includes("<@U"));
+  assert.deepEqual(seen.closed, []);
+  assert.equal(seen.comments.length, 1);
+  assert.match(seen.comments[0].body, /security problem/);
+});
+
+test("security and hot path together send one message with <!channel> and the tags", async () => {
+  const seen = await applyHot({
+    env: { TRIAGE_RESULT: answer({ security: true, security_summary: "Auth bypass.", hot_path: true, hot_path_summary: "Query path." }) },
+  });
+  assert.deepEqual(seen.labels, [{ number: 10, labels: ["security", "hot-path"] }]);
+  assert.equal(seen.posts.length, 1);
+  assert.match(seen.posts[0].body.text, /^<!channel> Security and hot path issue/);
+  assert.match(seen.posts[0].body.text, /<@U0AQKN83T5K> <@U0AGD80CPMK> <@U0BLVS03JCW> please take a look\.$/);
+});
+
+test("no security message when the item already has the security label", async () => {
+  const seen = await applyHot({
+    labels: [{ name: "security" }],
+    env: { HOT_PATH_AREAS: "", TRIAGE_RESULT: answer({ security: true, security_summary: "Token in logs." }) },
+  });
+  assert.equal(seen.posts.length, 0);
 });

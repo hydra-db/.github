@@ -5,13 +5,18 @@ const MAX_RELATED = 5;
 const MAX_NOTE = 600;
 const MAX_SUMMARY = 500;
 const HOT_PATH = "hot-path";
+const SECURITY = "security";
+const LABEL_SPECS = {
+  [HOT_PATH]: { color: "B60205", description: "Touches a core hot path. The team was told in Slack." },
+  [SECURITY]: { color: "B60205", description: "May be a security problem. The team was told in Slack." },
+};
 const PROTECTED = new Set([
   APPROVED,
   OVERRIDE,
   HOT_PATH,
   ...LATER,
   "pinned",
-  "security",
+  SECURITY,
   "stale",
   "has-open-pr",
   "waiting-for-author",
@@ -21,7 +26,8 @@ const PROTECTED = new Set([
 /** Parse the model answer and keep only what the rules allow.
  * @param raw (string): the structured output of the triage step.
  * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean }), `maintainer` (boolean), `hotPathEnabled` (boolean).
- * @return (object|null): `labels`, `close` ("none", "duplicate" or "spam"), `duplicateOf`, `related`, `note`, `hotPath`, `summary`; null when the answer is not usable.
+ * @return (object|null): `labels`, `close` ("none", "duplicate" or "spam"), `duplicateOf`, `related`, `note`, `security`,
+ *   `securitySummary`, `hotPath`, `summary`; null when the answer is not usable. A security item is never closed and gets no free text note.
  */
 const plan = (raw, facts) => {
   let r;
@@ -36,23 +42,32 @@ const plan = (raw, facts) => {
     .filter((l) => typeof l === "string" && facts.labels.includes(l) && !PROTECTED.has(l))
     .slice(0, MAX_LABELS);
   const duplicateOf = facts.kind === "issue" && isIssue(r.duplicate_of) ? r.duplicate_of : null;
+  const security = r.security === true;
   let close = "none";
-  if (!facts.maintainer && r.close === "spam") close = "spam";
-  if (!facts.maintainer && r.close === "duplicate" && duplicateOf) close = "duplicate";
+  if (!security && !facts.maintainer && r.close === "spam") close = "spam";
+  if (!security && !facts.maintainer && r.close === "duplicate" && duplicateOf) close = "duplicate";
   const related = [...new Set(Array.isArray(r.related) ? r.related : [])]
     .filter((n) => isIssue(n) && n !== duplicateOf)
     .slice(0, MAX_RELATED);
   if (duplicateOf && close !== "duplicate") related.unshift(duplicateOf);
   const note =
-    facts.kind === "pr" && r.pr_matches_issue === false && typeof r.pr_note === "string" && r.pr_note.trim()
+    !security && facts.kind === "pr" && r.pr_matches_issue === false && typeof r.pr_note === "string" && r.pr_note.trim()
       ? r.pr_note.trim().replace(/\s+/g, " ").replace(/@/g, "@\u200b").slice(0, MAX_NOTE)
       : "";
+  const lines = (text, max) =>
+    typeof text === "string" ? text.trim().split("\n").map((l) => l.trim()).filter(Boolean).slice(0, max).join("\n").slice(0, MAX_SUMMARY) : "";
   const hotPath = !!facts.hotPathEnabled && r.hot_path === true && close === "none";
-  const summary =
-    hotPath && typeof r.hot_path_summary === "string"
-      ? r.hot_path_summary.trim().split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 3).join("\n").slice(0, MAX_SUMMARY)
-      : "";
-  return { labels, close, duplicateOf, related, note, hotPath, summary };
+  return {
+    labels,
+    close,
+    duplicateOf,
+    related,
+    note,
+    security,
+    securitySummary: security ? lines(r.security_summary, 2) : "",
+    hotPath,
+    summary: hotPath ? lines(r.hot_path_summary, 3) : "",
+  };
 };
 
 /** List the issue numbers that a raw triage answer refers to, so that only those are looked up.
@@ -84,27 +99,34 @@ const commentFor = (p, kind, discordUrl) => {
       `Duplicate of #${p.duplicateOf}\n\n${mistakeLine(discordUrl)}`
     );
   const blocks = [];
+  if (p.security)
+    blocks.push(
+      `This ${noun} may be about a security problem. Do not post more details about it here. ` +
+        "Report security problems privately: use **Report a vulnerability** on the **Security** tab of this repository, " +
+        "or follow the steps in SECURITY.md. A maintainer will look at it.",
+    );
   if (p.related.length) blocks.push(`These issues look related: ${p.related.map((n) => `#${n}`).join(", ")}.`);
   if (p.note) blocks.push(`Triage note: this PR may not match the issue it links. ${p.note}`);
   return blocks.join("\n\n");
 };
 
-/** Make the Slack message for a hot path item. Text from the item is escaped, so it cannot form links or mentions.
- * @param m (object): `repo` (owner/name), `kind`, `number`, `url`, `title`, `summary`, `mentions` (Slack user ids).
+/** Make the one Slack message for a security or hot path item. Text from the item is escaped, so it cannot form links or mentions.
+ * @param m (object): `repo` (owner/name), `kind`, `number`, `url`, `title`, `security` and `hotPath` (booleans), `securitySummary`,
+ *   `summary` (the hot path summary), `mentions` (Slack user IDs, tagged only for hot path).
  * @return (object): the incoming webhook payload.
  */
-const slackMessage = ({ repo, kind, number, url, title, summary, mentions }) => {
+const slackMessage = ({ repo, kind, number, url, title, security, hotPath, securitySummary, summary, mentions }) => {
   const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const tags = mentions.map((id) => `<@${id}>`).join(" ");
-  const lines = [
-    `Hot path ${kind === "pr" ? "PR" : "issue"} in ${esc(repo)}: <${url}|#${number} ${esc(title)}>`,
-    esc(summary || "Triage marked this item as hot path."),
-    `${tags} please take a look.`,
-  ];
+  const what = [security && "Security", hotPath && (security ? "hot path" : "Hot path")].filter(Boolean).join(" and ");
+  const lines = [`${security ? "<!channel> " : ""}${what} ${kind === "pr" ? "PR" : "issue"} in ${esc(repo)}: <${url}|#${number} ${esc(title)}>`];
+  if (security) lines.push(esc(securitySummary || "Triage marked this item as a possible security problem."));
+  if (hotPath) lines.push(esc(summary || "Triage marked this item as hot path."));
+  const tags = hotPath ? mentions.map((id) => `<@${id}>`).join(" ") : "";
+  lines.push(tags ? `${tags} please take a look.` : "Please take a look.");
   return { text: lines.join("\n") };
 };
 
-/** Post a hot path message to the Slack incoming webhook in SLACK_OSS_WEBHOOK_URL. The URL is never logged.
+/** Post a message to the Slack incoming webhook in SLACK_OSS_WEBHOOK_URL. The URL is never logged.
  * @param payload (object): the webhook payload.
  * @param core (object): the Actions core module.
  * @return (Promise<boolean>): true when Slack accepted the message.
@@ -125,7 +147,7 @@ const postSlack = async (payload, core) => {
   }
 };
 
-/** Apply the triage answer to the issue or PR: labels, one comment, and a close for clear duplicates or spam.
+/** Apply the triage answer to the issue or PR: labels, one Slack message for security or hot path, one comment, and a close for clear duplicates or spam.
  * @param api (object): the github, context and core objects of actions/github-script.
  * @return (Promise<void>): nothing.
  */
@@ -147,20 +169,34 @@ const run = async ({ github, context, core }) => {
   const hotPathEnabled = !!(process.env.HOT_PATH_AREAS || "").trim();
   const p = plan(process.env.TRIAGE_RESULT || "", { kind, number, labels, issues, maintainer, hotPathEnabled });
   if (!p) return core.warning("The triage answer is not valid JSON. Nothing applied.");
-  core.info(`Triage plan: ${JSON.stringify(p)}`);
+  core.info(
+    `Triage plan: labels [${p.labels}], close ${p.close}, related [${p.related}], note ${!!p.note}, security ${p.security}, hot path ${p.hotPath}.`,
+  );
 
   if (p.labels.length) await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: p.labels });
-  if (p.hotPath && !hasLabel(item.labels, HOT_PATH)) {
-    await github.rest.issues
-      .createLabel({ owner, repo, name: HOT_PATH, color: "B60205", description: "Touches a core hot path. The team was told in Slack." })
-      .catch(() => {});
-    await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [HOT_PATH] });
+  const alertSecurity = p.security && !hasLabel(item.labels, SECURITY);
+  const alertHot = p.hotPath && !hasLabel(item.labels, HOT_PATH);
+  const marks = [alertSecurity && SECURITY, alertHot && HOT_PATH].filter(Boolean);
+  if (marks.length) {
+    for (const name of marks) await github.rest.issues.createLabel({ owner, repo, name, ...LABEL_SPECS[name] }).catch(() => {});
+    await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: marks });
     const mentions = (process.env.SLACK_MENTIONS || "").split(/[\s,]+/).filter((id) => /^[UW][A-Z0-9]+$/.test(id));
     const sent = await postSlack(
-      slackMessage({ repo: `${owner}/${repo}`, kind, number, url: item.html_url, title: item.title, summary: p.summary, mentions }),
+      slackMessage({
+        repo: `${owner}/${repo}`,
+        kind,
+        number,
+        url: item.html_url,
+        title: item.title,
+        security: alertSecurity,
+        hotPath: alertHot,
+        securitySummary: p.securitySummary,
+        summary: p.summary,
+        mentions,
+      }),
       core,
     );
-    core.info(sent ? "Hot path message sent to Slack." : "Hot path label added, no Slack message.");
+    core.info(sent ? `Slack message sent for [${marks}].` : `Labels [${marks}] added, no Slack message.`);
   }
   const body = commentFor(p, kind, s.discordUrl);
   if (body) await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
