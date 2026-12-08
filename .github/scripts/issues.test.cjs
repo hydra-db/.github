@@ -140,7 +140,25 @@ test("when two people /take one issue at once, the later one is removed", async 
   assert.match(f.seen.comments.at(-1).body, /@helper @rival took this issue first\./);
 });
 
-test("the /take workflow runs one claim at a time for each person", () => {
-  const text = require("node:fs").readFileSync(require("node:path").join(__dirname, "../workflows/self-assign.yml"), "utf8");
-  assert.match(text, /group: self-assign-\$\{\{ github\.repository \}\}-\$\{\{ github\.event\.comment\.user\.login \}\}\n\s+cancel-in-progress: false/);
+test("when one person takes two issues at once over the limit, the later assignment is removed", async () => {
+  const f = fake({
+    issues: {
+      4: { state: "open", labels: APPROVED, assignees: [] },
+      5: { state: "open", labels: APPROVED, assignees: [{ login: "helper" }] },
+      6: { state: "open", labels: APPROVED, assignees: [] },
+    },
+    payload: { issue: { number: 4, state: "open", labels: APPROVED, assignees: [] }, comment: { id: 2, body: "/take", user: { login: "helper" } } },
+  });
+  const add = f.github.rest.issues.addAssignees;
+  f.github.rest.issues.addAssignees = async (args) => {
+    f.issues[6].assignees = [{ login: "helper" }];
+    return add(args);
+  };
+  const at = { 5: "2026-12-01T00:00:00Z", 6: "2026-12-08T10:00:00Z", 4: "2026-12-08T10:00:01Z" };
+  f.github.rest.issues.listEvents = async ({ issue_number }) => ({
+    data: [{ event: "assigned", assignee: { login: "helper" }, created_at: at[issue_number] }],
+  });
+  await take(f);
+  assert.deepEqual(f.seen.unassigned, [{ number: 4, assignees: ["helper"] }]);
+  assert.match(f.seen.comments.at(-1).body, /you already have 2 open assigned issues, and your limit is 2: #5, #6/);
 });

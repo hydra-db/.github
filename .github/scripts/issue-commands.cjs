@@ -102,6 +102,22 @@ const take = async ({ github, context, core }) => {
       return reply(`@${who} @${first.user.login} took this issue first.`);
     }
   }
+  const after = await heldBy();
+  if (after.length > max) {
+    const since = async (n) => {
+      const events = await github.paginate(github.rest.issues.listEvents, { owner, repo, issue_number: n, per_page: 100 });
+      const mine = events.filter((e) => e.event === "assigned" && e.assignee?.login === who);
+      return mine.length ? new Date(mine[mine.length - 1].created_at).getTime() : 0;
+    };
+    const order = [];
+    for (const i of after) order.push({ number: i.number, at: await since(i.number) });
+    order.sort((a, b) => a.at - b.at || a.number - b.number);
+    if (!order.slice(0, max).some((o) => o.number === issue.number)) {
+      await unassign();
+      const kept = after.filter((i) => i.number !== issue.number);
+      return reply(limitText(kept.length, kept));
+    }
+  }
   await reply(
     `Assigned to @${who}. Open a PR with \`Closes #${issue.number}\` within ${s.claimDays} days, ` +
       "or the assignment is removed and the issue is free to `/take` again.",

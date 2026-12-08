@@ -30,9 +30,6 @@ jobs:
   take:
     if: github.event_name == 'issue_comment' && !github.event.issue.pull_request && startsWith(github.event.comment.body, '/take')
     runs-on: ubuntu-latest
-    concurrency:
-      group: self-assign-${{ github.repository }}-${{ github.event.comment.user.login }}
-      cancel-in-progress: false
     permissions:
       contents: read
       issues: write
