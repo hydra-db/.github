@@ -31,9 +31,11 @@ const run = async ({
   open = null,
   comments = {},
   env = {},
+  issueError,
 } = {}) => {
   const pr = { number, body, labels, draft, state, created_at: createdAt, user: { login, type } };
   const f = fake({
+    issueError,
     roster,
     perms,
     issues,
@@ -112,7 +114,7 @@ test("a first PR that fails the gate gets one comment with the welcome and the g
   const seen = await run({ body: "## AI assistance\n\nNone.", otherPrs: [] });
   assert.equal(seen.comments.length, 1);
   const body = seen.comments[0].body;
-  assert.match(body, /^Thank you for your first pull request in `sandbox`, @newbie!/);
+  assert.match(body, /^<!-- hydra-db-pr-gate -->\nThank you for your first pull request in `sandbox`, @newbie!/);
   assert.match(body, /discord\.gg\/HcBKJHXmnu\)\. We run hackathons there/);
   assert.match(body, /does not link an approved issue/);
   assert.ok(body.endsWith(DISCORD));
@@ -122,7 +124,7 @@ test("a first PR that fails the gate gets one comment with the welcome and the g
 test("a first PR that passes gets only the welcome, with no Discord close line", async () => {
   const seen = await run({ otherPrs: [] });
   assert.equal(seen.comments.length, 1);
-  assert.match(seen.comments[0].body, /^Thank you for your first pull request/);
+  assert.match(seen.comments[0].body, /^<!-- hydra-db-pr-gate -->\nThank you for your first pull request/);
   assert.ok(!seen.comments[0].body.includes("by mistake"));
   assert.deepEqual(seen.closed, []);
 });
@@ -179,7 +181,7 @@ test("a missing AI assistance section fails the check and does not close", async
 });
 
 test("the same comment is not posted twice", async () => {
-  const comments = { 7: [{ user: { type: "Bot" }, body: gate.AI_REASON }] };
+  const comments = { 7: [{ id: 1, user: { type: "Bot" }, body: `<!-- hydra-db-pr-gate -->\n${gate.AI_REASON}` }] };
   const seen = await run({ body: "Closes #1", comments });
   assert.deepEqual(seen.comments, []);
   assert.equal(seen.failed.length, 1);
@@ -216,4 +218,21 @@ test("maintainer-permission admin does not count write access", async () => {
 test("a missing vouched.json leaves only repository permission", async () => {
   assert.deepEqual((await run({ roster: null, body: "## AI assistance\n\nNone." })).closed, [7]);
   assert.deepEqual((await run({ roster: null, perms: { newbie: "write" }, body: "## AI assistance\n\nNone." })).closed, []);
+});
+
+test("a failed issue lookup that is not 404 stops the gate and closes nothing", async () => {
+  await assert.rejects(run({ issueError: 502 }), /502/);
+});
+
+test("an edit of a first PR updates the one gate comment and keeps the welcome", async () => {
+  const comments = {};
+  const first = await run({ otherPrs: [], body: "Closes #1", comments });
+  assert.equal(first.comments.length, 1);
+  const edit = await run({ otherPrs: [], body: "Closes #1", action: "edited", comments, env: {} });
+  assert.deepEqual(edit.comments, []);
+  assert.deepEqual(edit.edited, []);
+  const fixed = await run({ otherPrs: [], action: "edited", comments });
+  assert.deepEqual(fixed.comments, []);
+  assert.equal(fixed.edited.length, 1);
+  assert.match(fixed.edited[0].body, /^<!-- hydra-db-pr-gate -->\nThank you for your first pull request[^]*\n\nThe PR now meets the contribution rules\.$/);
 });

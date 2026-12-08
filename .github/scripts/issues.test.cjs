@@ -113,3 +113,34 @@ test("/approved removes later and needs-design", async () => {
   });
   assert.deepEqual(seen.removed, [{ number: 4, name: "later" }, { number: 4, name: "needs-design" }]);
 });
+
+test("/take reads the live issue, not the event snapshot", async () => {
+  const f = fake({
+    issues: { 4: { state: "open", labels: APPROVED, assignees: [{ login: "rival" }] } },
+    payload: { issue: { number: 4, state: "open", labels: APPROVED, assignees: [] }, comment: { id: 1, body: "/take", user: { login: "helper" } } },
+  });
+  await take(f);
+  assert.deepEqual(f.seen.assigned, []);
+  assert.match(f.seen.comments[0].body, /already assigned to @rival/);
+});
+
+test("when two people /take one issue at once, the later one is removed", async () => {
+  const f = fake({
+    issues: { 4: { state: "open", labels: APPROVED, assignees: [] } },
+    comments: { 4: [{ id: 1, user: { login: "rival" }, body: "/take" }, { id: 2, user: { login: "helper" }, body: "/take" }] },
+    payload: { issue: { number: 4, state: "open", labels: APPROVED, assignees: [] }, comment: { id: 2, body: "/take", user: { login: "helper" } } },
+  });
+  const add = f.github.rest.issues.addAssignees;
+  f.github.rest.issues.addAssignees = async (args) => {
+    f.issues[4].assignees = [{ login: "rival" }];
+    return add(args);
+  };
+  await take(f);
+  assert.deepEqual(f.seen.unassigned, [{ number: 4, assignees: ["helper"] }]);
+  assert.match(f.seen.comments.at(-1).body, /@helper @rival took this issue first\./);
+});
+
+test("the /take workflow runs one claim at a time for each person", () => {
+  const text = require("node:fs").readFileSync(require("node:path").join(__dirname, "../workflows/self-assign.yml"), "utf8");
+  assert.match(text, /group: self-assign-\$\{\{ github\.repository \}\}-\$\{\{ github\.event\.comment\.user\.login \}\}\n\s+cancel-in-progress: false/);
+});

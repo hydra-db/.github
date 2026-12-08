@@ -68,28 +68,40 @@ const take = async ({ github, context, core }) => {
   if (issue.pull_request || !TAKE_COMMAND.test(comment.body.trim())) return core.info("Not a /take command on an issue.");
   const who = comment.user.login;
   const { reply } = responders(github, context);
-  if (issue.state !== "open") return reply(`@${who} this issue is closed.`);
-  if (!hasLabel(issue.labels, APPROVED))
+  const { data: live } = await github.rest.issues.get({ owner, repo, issue_number: issue.number });
+  if (live.state !== "open") return reply(`@${who} this issue is closed.`);
+  if (!hasLabel(live.labels, APPROVED))
     return reply(`@${who} this issue is not approved yet. A maintainer must approve it before you can take it.`);
-  if (issue.assignees.some((a) => a.login === who)) return;
-  if (issue.assignees.length)
-    return reply(`@${who} this issue is already assigned to @${issue.assignees.map((a) => a.login).join(", @")}.`);
+  if (live.assignees.some((a) => a.login === who)) return;
+  if (live.assignees.length)
+    return reply(`@${who} this issue is already assigned to @${live.assignees.map((a) => a.login).join(", @")}.`);
 
-  const mine = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: "open", assignee: who, per_page: 100 });
-  const held = mine.filter((i) => !i.pull_request);
-  const merged = await hasMergedPr(github, context, who);
-  const max = merged ? s.maxAssigned : s.maxAssignedNew;
-  if (held.length >= max)
-    return reply(
-      `@${who} you already have ${held.length} open assigned issues, and your limit is ${max}: ` +
-        `${held.map((i) => `#${i.number}`).join(", ")}. The limit is ${s.maxAssignedNew} until your first PR is merged ` +
-        `in this repository, and ${s.maxAssigned} after that. Finish or drop one first.`,
+  const max = (await hasMergedPr(github, context, who)) ? s.maxAssigned : s.maxAssignedNew;
+  const heldBy = async () =>
+    (await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: "open", assignee: who, per_page: 100 })).filter(
+      (i) => !i.pull_request,
     );
+  const held = await heldBy();
+  const limitText = (n, list) =>
+    `@${who} you already have ${n} open assigned issues, and your limit is ${max}: ` +
+    `${list.map((i) => `#${i.number}`).join(", ")}. The limit is ${s.maxAssignedNew} until your first PR is merged ` +
+    `in this repository, and ${s.maxAssigned} after that. Finish or drop one first.`;
+  if (held.length >= max) return reply(limitText(held.length, held));
 
   await github.rest.issues.addAssignees({ owner, repo, issue_number: issue.number, assignees: [who] });
   const { data } = await github.rest.issues.get({ owner, repo, issue_number: issue.number });
   if (!data.assignees.some((a) => a.login === who))
     return reply(`@${who} GitHub did not accept the assignment. A maintainer will assign you.`);
+  const unassign = () => github.rest.issues.removeAssignees({ owner, repo, issue_number: issue.number, assignees: [who] });
+  const others = data.assignees.map((a) => a.login).filter((l) => l !== who);
+  if (others.length) {
+    const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: issue.number, per_page: 100 });
+    const first = comments.find((c) => TAKE_COMMAND.test((c.body || "").trim()) && data.assignees.some((a) => a.login === c.user?.login));
+    if (first && first.user.login !== who) {
+      await unassign();
+      return reply(`@${who} @${first.user.login} took this issue first.`);
+    }
+  }
   await reply(
     `Assigned to @${who}. Open a PR with \`Closes #${issue.number}\` within ${s.claimDays} days, ` +
       "or the assignment is removed and the issue is free to `/take` again.",

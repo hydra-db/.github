@@ -35,14 +35,12 @@ test("the last human commenter skips bots and slash commands", () => {
   assert.equal(lastHumanCommenter(issue()), null);
 });
 
-test("changes-requested is set only when no commit came after the request", () => {
-  const pr = (review, commit) => ({
-    latestOpinionatedReviews: { nodes: review ? [{ state: "CHANGES_REQUESTED", submittedAt: review }] : [] },
-    commits: { nodes: [{ commit: { committedDate: commit } }] },
-  });
-  assert.equal(waitsForPush(pr("2026-12-05T00:00:00Z", "2026-12-04T00:00:00Z")), true);
-  assert.equal(waitsForPush(pr("2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z")), false);
-  assert.equal(waitsForPush(pr(null, "2026-12-06T00:00:00Z")), false);
+test("changes-requested is set only while the reviewed commit is still the PR head", () => {
+  const pr = (state, oid, head) => ({ headRefOid: head, latestOpinionatedReviews: { nodes: state ? [{ state, commit: { oid } }] : [] } });
+  assert.equal(waitsForPush(pr("CHANGES_REQUESTED", "a", "a")), true);
+  assert.equal(waitsForPush(pr("CHANGES_REQUESTED", "a", "b")), false);
+  assert.equal(waitsForPush(pr("APPROVED", "a", "a")), false);
+  assert.equal(waitsForPush(pr(null, "a", "a")), false);
 });
 
 test("labelChanges adds and removes only what differs", () => {
@@ -61,8 +59,8 @@ test("the label pass marks issues that wait for the author and PRs that wait for
     {
       number: 9,
       labels: { nodes: [] },
-      latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED", submittedAt: "2026-12-05T00:00:00Z" }] },
-      commits: { nodes: [{ commit: { committedDate: "2026-12-04T00:00:00Z" } }] },
+      headRefOid: "abc",
+      latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED", commit: { oid: "abc" } }] },
     },
   ];
   const page = (nodes) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
@@ -218,8 +216,9 @@ test("the Slack message escapes item text and tags the configured people", () =>
  * @param o (object): `env` values, `labels` already on the item, and `status` of the webhook answer.
  * @return (Promise<object>): the record of writes plus `posts`, the webhook calls.
  */
-const applyHot = async ({ env = {}, labels = [], status = 200 } = {}) => {
+const applyHot = async ({ env = {}, labels = [], status = 200, comments = {} } = {}) => {
   const f = fake({
+    comments,
     labels: [{ name: "bug" }],
     issues: { 10: { title: "Slow scan", html_url: "https://github.com/hydra-db/hydradb/issues/10", user: { login: "newbie" }, labels } },
     payload: { issue: { number: 10 } },
@@ -256,10 +255,33 @@ test("a hot path item gets the label and exactly one Slack message", async () =>
   assert.ok(!seen.logs.join("\n").includes("secret-path"));
 });
 
-test("no second Slack message when the item already has the hot-path label", async () => {
-  const seen = await applyHot({ labels: [{ name: "hot-path" }] });
-  assert.equal(seen.posts.length, 0);
-  assert.deepEqual(seen.labels, [{ number: 10, labels: ["bug"] }]);
+test("no second Slack message after a delivered one", async () => {
+  const comments = {};
+  const first = await applyHot({ comments });
+  assert.equal(first.posts.length, 1);
+  assert.match(first.comments[0].body, /<!-- hydra-db-slack-sent: hot-path -->/);
+  const again = await applyHot({ labels: [{ name: "hot-path" }], comments });
+  assert.equal(again.posts.length, 0);
+  assert.deepEqual(again.labels, [{ number: 10, labels: ["bug"] }]);
+  assert.deepEqual(again.comments, []);
+});
+
+test("a failed Slack post keeps the label and a rerun sends it once", async () => {
+  const comments = {};
+  const failed = await applyHot({ comments, status: 500 });
+  assert.equal(failed.posts.length, 1);
+  assert.deepEqual(failed.labels.at(-1), { number: 10, labels: ["hot-path"] });
+  assert.deepEqual(failed.comments, []);
+  const rerun = await applyHot({ labels: [{ name: "hot-path" }], comments });
+  assert.equal(rerun.posts.length, 1);
+  const third = await applyHot({ labels: [{ name: "hot-path" }], comments });
+  assert.equal(third.posts.length, 0);
+});
+
+test("an item that already has the security label is never closed by triage", async () => {
+  const seen = await applyHot({ labels: [{ name: "security" }], env: { HOT_PATH_AREAS: "", TRIAGE_RESULT: answer({ security: false, close: "spam" }) } });
+  assert.deepEqual(seen.closed, []);
+  assert.match(seen.comments[0].body, /security problem/);
 });
 
 test("hot path is off when the caller does not set hot-path-areas", async () => {
@@ -334,9 +356,11 @@ test("security and hot path together send one message with <!channel> and the ta
   assert.match(seen.posts[0].body.text, /<@U0AQKN83T5K> <@U0AGD80CPMK> <@U0BLVS03JCW> please take a look\.$/);
 });
 
-test("no security message when the item already has the security label", async () => {
+test("no second security message after a delivered one", async () => {
+  const comments = { 10: [{ id: 1, user: { type: "Bot" }, body: "x\n\n<!-- hydra-db-slack-sent: security -->" }] };
   const seen = await applyHot({
     labels: [{ name: "security" }],
+    comments,
     env: { HOT_PATH_AREAS: "", TRIAGE_RESULT: answer({ security: true, security_summary: "Token in logs." }) },
   });
   assert.equal(seen.posts.length, 0);

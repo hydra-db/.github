@@ -1,7 +1,6 @@
 const {
   APPROVED,
   OVERRIDE,
-  commentOnce,
   hasLabel,
   hasMergedPr,
   isFirst,
@@ -97,6 +96,32 @@ const composeComment = ({ welcome, reasons, closing, discordUrl }) => {
   return blocks.join("\n\n");
 };
 
+const MARKER = "<!-- hydra-db-pr-gate -->";
+
+/** Keep one gate comment on the PR: create it, or update it when the reasons change. A welcome in it stays.
+ * @param github (object): the Octokit client.
+ * @param context (object): the Actions context.
+ * @param number (number): the PR number.
+ * @param parts (object): the parts for `composeComment`.
+ * @return (Promise<void>): nothing.
+ */
+const upsertGateComment = async (github, context, number, parts) => {
+  const { owner, repo } = context.repo;
+  const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
+  const old = comments.find((c) => c.user?.type === "Bot" && (c.body || "").startsWith(MARKER));
+  const oldText = old ? old.body.slice(MARKER.length).trim() : "";
+  const welcome = parts.welcome || (oldText.startsWith("Thank you for your first") ? oldText.split("\n\n")[0] : null);
+  let text = composeComment({ ...parts, welcome });
+  if (!old && !text) return;
+  if (old && !parts.reasons.length && oldText !== (welcome || "")) {
+    text = [welcome, "The PR now meets the contribution rules."].filter(Boolean).join("\n\n");
+  }
+  const body = `${MARKER}\n${text}`;
+  if (old?.body === body) return;
+  if (old) await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+  else await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+};
+
 /** Run the PR gate, the open-PR cap and the first-PR welcome on a pull_request_target event.
  * @param api (object): the github, context and core objects of actions/github-script.
  * @return (Promise<void>): nothing; sets the output `open` and fails the run when the PR does not meet the rules.
@@ -134,9 +159,9 @@ const run = async ({ github, context, core }) => {
         const { data } = await github.rest.issues.get({ owner, repo, issue_number: n });
         if (!data.pull_request) issues.push(data);
       } catch (e) {
-        core.info(`Cannot read #${n}: ${e.status || e.message}`);
-      }
-    }
+        if (e.status !== 404 && e.status !== 410) throw e;
+        core.info(`#${n} does not exist.`);
+      }    }
     const link = linkDecision(author, issues);
     if (!link.ok) {
       reasons.push(gateReason(link.notAssigned));
@@ -169,8 +194,7 @@ const run = async ({ github, context, core }) => {
     }
   }
 
-  const body = composeComment({ welcome, reasons, closing, discordUrl: s.discordUrl });
-  if (body) await commentOnce(github, context, pr.number, body);
+  await upsertGateComment(github, context, pr.number, { welcome, reasons, closing, discordUrl: s.discordUrl });
   if (closing) {
     await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: "closed" });
     core.setOutput("open", "false");

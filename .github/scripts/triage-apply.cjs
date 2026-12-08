@@ -25,7 +25,8 @@ const PROTECTED = new Set([
 
 /** Parse the model answer and keep only what the rules allow.
  * @param raw (string): the structured output of the triage step.
- * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean }), `maintainer` (boolean), `hotPathEnabled` (boolean).
+ * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean }), `maintainer` (boolean), `hotPathEnabled` (boolean),
+ *   `itemSecurity` (boolean, the item already has the security label).
  * @return (object|null): `labels`, `close` ("none", "duplicate" or "spam"), `duplicateOf`, `related`, `note`, `security`,
  *   `securitySummary`, `hotPath`, `summary`; null when the answer is not usable. A security item is never closed and gets no free text note.
  */
@@ -42,7 +43,7 @@ const plan = (raw, facts) => {
     .filter((l) => typeof l === "string" && facts.labels.includes(l) && !PROTECTED.has(l))
     .slice(0, MAX_LABELS);
   const duplicateOf = facts.kind === "issue" && isIssue(r.duplicate_of) ? r.duplicate_of : null;
-  const security = r.security === true;
+  const security = r.security === true || !!facts.itemSecurity;
   let close = "none";
   if (!security && !facts.maintainer && r.close === "spam") close = "spam";
   if (!security && !facts.maintainer && r.close === "duplicate" && duplicateOf) close = "duplicate";
@@ -126,6 +127,12 @@ const slackMessage = ({ repo, kind, number, url, title, security, hotPath, secur
   return { text: lines.join("\n") };
 };
 
+/** Make the hidden marker that records a delivered Slack message for one alert kind.
+ * @param name (string): "security" or "hot-path".
+ * @return (string): an HTML comment.
+ */
+const sentMarker = (name) => `<!-- hydra-db-slack-sent: ${name} -->`;
+
 /** Post a message to the Slack incoming webhook in SLACK_OSS_WEBHOOK_URL. The URL is never logged.
  * @param payload (object): the webhook payload.
  * @param core (object): the Actions core module.
@@ -167,19 +174,24 @@ const run = async ({ github, context, core }) => {
   const isMaintainer = maintainerCheck(github, context, await loadRoster(github, context, core), s.maintainerPermission);
   const maintainer = await isMaintainer(item.user.login);
   const hotPathEnabled = !!(process.env.HOT_PATH_AREAS || "").trim();
-  const p = plan(process.env.TRIAGE_RESULT || "", { kind, number, labels, issues, maintainer, hotPathEnabled });
+  const itemSecurity = hasLabel(item.labels, SECURITY);
+  const p = plan(process.env.TRIAGE_RESULT || "", { kind, number, labels, issues, maintainer, hotPathEnabled, itemSecurity });
   if (!p) return core.warning("The triage answer is not valid JSON. Nothing applied.");
   core.info(
     `Triage plan: labels [${p.labels}], close ${p.close}, related [${p.related}], note ${!!p.note}, security ${p.security}, hot path ${p.hotPath}.`,
   );
 
   if (p.labels.length) await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: p.labels });
-  const alertSecurity = p.security && !hasLabel(item.labels, SECURITY);
-  const alertHot = p.hotPath && !hasLabel(item.labels, HOT_PATH);
-  const marks = [alertSecurity && SECURITY, alertHot && HOT_PATH].filter(Boolean);
-  if (marks.length) {
-    for (const name of marks) await github.rest.issues.createLabel({ owner, repo, name, ...LABEL_SPECS[name] }).catch(() => {});
-    await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: marks });
+  const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
+  const delivered = (name) => comments.some((c) => c.user?.type === "Bot" && (c.body || "").includes(sentMarker(name)));
+  const protect = [p.security && SECURITY, p.hotPath && HOT_PATH].filter((name) => name && !hasLabel(item.labels, name));
+  for (const name of protect) await github.rest.issues.createLabel({ owner, repo, name, ...LABEL_SPECS[name] }).catch(() => {});
+  if (protect.length) await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: protect });
+  const alertSecurity = p.security && !delivered(SECURITY);
+  const alertHot = p.hotPath && !delivered(HOT_PATH);
+  const alerts = [alertSecurity && SECURITY, alertHot && HOT_PATH].filter(Boolean);
+  let markers = "";
+  if (alerts.length) {
     const mentions = (process.env.SLACK_MENTIONS || "").split(/[\s,]+/).filter((id) => /^[UW][A-Z0-9]+$/.test(id));
     const sent = await postSlack(
       slackMessage({
@@ -196,9 +208,11 @@ const run = async ({ github, context, core }) => {
       }),
       core,
     );
-    core.info(sent ? `Slack message sent for [${marks}].` : `Labels [${marks}] added, no Slack message.`);
+    if (sent) markers = alerts.map(sentMarker).join("\n");
+    core.info(sent ? `Slack message sent for [${alerts}].` : `No Slack message for [${alerts}]; a rerun tries again.`);
   }
-  const body = commentFor(p, kind, s.discordUrl);
+  let body = commentFor(p, kind, s.discordUrl);
+  if (markers) body = `${body || "We told the maintainers about this item."}\n\n${markers}`;
   if (body) await commentOnce(github, context, number, body);
   if (p.close === "none") return;
   if (kind === "pr") {

@@ -14,8 +14,9 @@ const fake = ({
   labels = [],
   graphql = async () => ({}),
   payload = {},
+  issueError,
 } = {}) => {
-  const seen = { comments: [], closed: [], labels: [], removed: [], assigned: [], unassigned: [], reactions: [], created: [], updates: [], outputs: {}, failed: [], logs: [] };
+  const seen = { comments: [], closed: [], labels: [], removed: [], assigned: [], unassigned: [], reactions: [], created: [], updates: [], outputs: {}, failed: [], logs: [], edited: [] };
   const list = (r) => (Array.isArray(r.data) ? r.data : r.data.items);
   const paginate = async (method, params) => list(await method(params));
   paginate.iterator = async function* (method, params) {
@@ -44,11 +45,19 @@ const fake = ({
       },
       issues: {
         get: async ({ issue_number }) => {
+          if (issueError) throw Object.assign(new Error(`HTTP ${issueError}`), { status: issueError });
           if (!issues[issue_number]) throw notFound();
           return { data: { number: issue_number, labels: [], assignees: [], state: "open", ...issues[issue_number] } };
         },
-        listComments: async ({ issue_number }) => ({ data: comments[issue_number] || [] }),
-        createComment: async ({ issue_number, body }) => seen.comments.push({ number: issue_number, body }),
+        listComments: async ({ issue_number }) => ({ data: [...(comments[issue_number] || [])] }),
+        createComment: async ({ issue_number, body }) => {
+          seen.comments.push({ number: issue_number, body });
+          (comments[issue_number] ||= []).push({ id: 1000 + seen.comments.length, user: { type: "Bot" }, body });
+        },
+        updateComment: async ({ comment_id, body }) => {
+          seen.edited.push({ id: comment_id, body });
+          for (const list of Object.values(comments)) for (const c of list) if (c.id === comment_id) c.body = body;
+        },
         addLabels: async ({ issue_number, labels: added }) => seen.labels.push({ number: issue_number, labels: added }),
         removeLabel: async ({ issue_number, name }) => seen.removed.push({ number: issue_number, name }),
         update: async (args) => {
@@ -95,7 +104,7 @@ const fake = ({
     setOutput: (k, v) => (seen.outputs[k] = v),
     setFailed: (m) => seen.failed.push(m),
   };
-  return { github, context, core, seen };
+  return { github, context, core, seen, comments, issues };
 };
 
 /** Run a script with some environment values set, and restore them after.

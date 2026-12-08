@@ -35,8 +35,8 @@ const PRS_QUERY = `query($owner: String!, $repo: String!, $after: String) {
       nodes {
         number
         labels(first: 50) { nodes { name } }
-        latestOpinionatedReviews(first: 20) { nodes { state submittedAt } }
-        commits(last: 1) { nodes { commit { committedDate } } }
+        headRefOid
+        latestOpinionatedReviews(first: 20) { nodes { state commit { oid } } }
       }
     }
   }
@@ -63,18 +63,12 @@ const lastHumanCommenter = (issue) => {
   return people.length ? people[people.length - 1].author.login : null;
 };
 
-/** Tell whether a PR has a request for changes that is newer than its last commit.
+/** Tell whether a PR waits for a push: a request for changes was made on the commit that is still the PR head.
  * @param pr (object): the PR from PRS_QUERY.
  * @return (boolean): true when the PR must get the changes-requested label.
  */
-const waitsForPush = (pr) => {
-  const requested = pr.latestOpinionatedReviews.nodes
-    .filter((r) => r.state === "CHANGES_REQUESTED")
-    .map((r) => new Date(r.submittedAt).getTime());
-  if (!requested.length) return false;
-  const last = pr.commits.nodes[0]?.commit.committedDate;
-  return !last || new Date(last).getTime() < Math.max(...requested);
-};
+const waitsForPush = (pr) =>
+  pr.latestOpinionatedReviews.nodes.some((r) => r.state === "CHANGES_REQUESTED" && r.commit?.oid === pr.headRefOid);
 
 /** Compare the labels an item has with the labels it must have.
  * @param labels (object[]): the current labels.
