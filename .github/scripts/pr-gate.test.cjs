@@ -25,6 +25,7 @@ const run = async ({
   createdAt = "2026-12-09T00:00:00Z",
   issues = { 1: { user: { login: "newbie" }, labels: APPROVED } },
   roster = [],
+  trusted,
   perms = {},
   otherPrs = [{ number: 3 }],
   merged = [],
@@ -37,6 +38,7 @@ const run = async ({
   const f = fake({
     issueError,
     roster,
+    trusted,
     perms,
     issues,
     comments,
@@ -235,4 +237,31 @@ test("an edit of a first PR updates the one gate comment and keeps the welcome",
   assert.deepEqual(fixed.comments, []);
   assert.equal(fixed.edited.length, 1);
   assert.match(fixed.edited[0].body, /^<!-- hydra-db-pr-gate -->\nThank you for your first pull request[^]*\n\nThe PR now meets the contribution rules\.$/);
+});
+
+const OPEN3 = [5, 6, 7].map((number) => ({ number, created_at: "2026-12-09T00:00:00Z", labels: [] }));
+
+test("a trusted author gets the cap of 10 with no merged PR, and the trusted-contributor label", async () => {
+  const seen = await run({ open: OPEN3, trusted: ["Newbie"] });
+  assert.deepEqual(seen.closed, []);
+  assert.deepEqual(seen.labels, [{ number: 7, labels: ["trusted-contributor"] }]);
+  const plain = await run({ open: OPEN3, trusted: [] });
+  assert.deepEqual(plain.closed, [7]);
+});
+
+test("a trusted author still needs a linked approved issue", async () => {
+  const seen = await run({ body: "## AI assistance\n\nNone.", trusted: ["newbie"] });
+  assert.deepEqual(seen.closed, [7]);
+});
+
+test("a reopen by a trusted person is not an override", async () => {
+  const seen = await run({ action: "reopened", sender: "helper", trusted: ["helper"], body: "## AI assistance\n\nNone." });
+  assert.deepEqual(seen.closed, [7]);
+  assert.ok(!seen.labels.flatMap((l) => l.labels).includes("gate-override"));
+});
+
+test("a vouched.json with no trusted list gives no trusted people", async () => {
+  const seen = await run({ open: OPEN3 });
+  assert.deepEqual(seen.closed, [7]);
+  assert.deepEqual(seen.labels, []);
 });

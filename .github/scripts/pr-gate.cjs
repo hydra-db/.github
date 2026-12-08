@@ -2,8 +2,9 @@ const {
   APPROVED,
   OVERRIDE,
   hasLabel,
-  hasMergedPr,
+  fullLimits,
   isFirst,
+  labelTrusted,
   loadRoster,
   maintainerCheck,
   mistakeLine,
@@ -62,7 +63,7 @@ const AI_REASON =
  */
 const capReason = (count, max, s) =>
   `You have ${count} open PRs, and your limit is ${max}. ` +
-  `The limit is ${s.maxOpenNew} open PRs until your first PR is merged in this repository, and ${s.maxOpen} after that. ` +
+  `The limit is ${s.maxOpenNew} open PRs until your first PR is merged in this repository, and ${s.maxOpen} after that or for a trusted contributor. ` +
   "We closed this PR because it is your newest one. Get an open PR merged or closed first.";
 
 /** Choose the PRs to close when an author is over the open-PR cap.
@@ -139,12 +140,14 @@ const run = async ({ github, context, core }) => {
   if (new Date(pr.created_at) < s.gateStart) return core.info("Opened before the gate start, exempt.");
   if (hasLabel(pr.labels, OVERRIDE)) return core.info(`Has ${OVERRIDE}, exempt.`);
 
-  const isMaintainer = maintainerCheck(github, context, await loadRoster(github, context, core), s.maintainerPermission);
+  const roster = await loadRoster(github, context, core);
+  const isMaintainer = maintainerCheck(github, context, roster, s.maintainerPermission);
   if (action === "reopened" && (await isMaintainer(context.payload.sender.login))) {
     await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [OVERRIDE] });
     return core.info(`Reopened by a maintainer, labelled ${OVERRIDE}.`);
   }
   const maintainer = await isMaintainer(author);
+  if (action === "opened") await labelTrusted(github, context, roster, pr);
   const welcome =
     action === "opened" && !maintainer && (await isFirst(github, context, "pr", author, pr.number))
       ? welcomeText("pull request", author, repo, s.discordUrl)
@@ -171,7 +174,7 @@ const run = async ({ github, context, core }) => {
   if (!closing && !AI_SECTION.test(pr.body || "")) reasons.push(AI_REASON);
 
   if (!closing && !maintainer && !pr.draft && CAP_ACTIONS.includes(action)) {
-    const max = (await hasMergedPr(github, context, author)) ? s.maxOpen : s.maxOpenNew;
+    const max = (await fullLimits(github, context, roster, author)) ? s.maxOpen : s.maxOpenNew;
     const open = await github.paginate(github.rest.search.issuesAndPullRequests, {
       q: `repo:${owner}/${repo} is:pr is:open -is:draft author:${author}`,
       per_page: 100,

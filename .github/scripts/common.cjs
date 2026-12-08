@@ -1,5 +1,6 @@
 const DEFAULT_DISCORD_URL = "https://discord.gg/HcBKJHXmnu";
 const APPROVED = "approved-for-pr";
+const TRUSTED = "trusted-contributor";
 const LATER = ["later", "needs-design"];
 const OVERRIDE = "gate-override";
 const PERMISSION_RANK = { none: 0, read: 1, triage: 1, write: 2, maintain: 2, admin: 3 };
@@ -44,14 +45,15 @@ const welcomeText = (kind, login, repo, discordUrl) =>
  */
 const hasLabel = (labels, name) => (labels || []).some((l) => (l.name || l) === name);
 
-/** Read the maintainers list from .github/vouched.json on the default branch of the repository.
+/** Read the roster from .github/vouched.json on the default branch of the repository.
  * @param github (object): the Octokit client.
  * @param context (object): the Actions context.
  * @param core (object): the Actions core module.
- * @return (Promise<string[]>): the logins on the list, or an empty list when the file cannot be read.
+ * @return (Promise<object>): `maintainers` and `trusted`, lowercase logins; a missing list or file gives an empty list.
  */
 const loadRoster = async (github, context, core) => {
   const { owner, repo } = context.repo;
+  const list = (v) => (Array.isArray(v) ? v.filter((l) => typeof l === "string").map((l) => l.toLowerCase()) : []);
   try {
     const got = await github.rest.repos.getContent({
       owner,
@@ -60,17 +62,24 @@ const loadRoster = async (github, context, core) => {
       ref: context.payload.repository?.default_branch,
     });
     const roster = JSON.parse(Buffer.from(got.data.content, "base64").toString("utf8"));
-    return Array.isArray(roster.maintainers) ? roster.maintainers : [];
+    return { maintainers: list(roster.maintainers), trusted: list(roster.trusted) };
   } catch (e) {
     core.info(`No usable .github/vouched.json (${e.status || e.message}); only repository permission counts.`);
-    return [];
+    return { maintainers: [], trusted: [] };
   }
 };
+
+/** Tell whether a person is on the trusted list. Trusted people are not maintainers.
+ * @param roster (object): the result of `loadRoster`.
+ * @param login (string): the GitHub login.
+ * @return (boolean): true for a trusted contributor.
+ */
+const isTrusted = (roster, login) => !!login && roster.trusted.includes(login.toLowerCase());
 
 /** Make a function that tells whether a person is a maintainer: on the roster, or with at least the given permission.
  * @param github (object): the Octokit client.
  * @param context (object): the Actions context.
- * @param roster (string[]): the logins from vouched.json.
+ * @param roster (object): the result of `loadRoster`; only its `maintainers` list counts.
  * @param minimum (string): the lowest repository permission that counts, "write" or "admin".
  * @return (function): an async function of a login that returns true for a maintainer.
  */
@@ -80,7 +89,7 @@ const maintainerCheck = (github, context, roster, minimum) => {
   const need = PERMISSION_RANK[minimum] ?? PERMISSION_RANK.write;
   return async (login) => {
     if (!login) return false;
-    if (roster.includes(login)) return true;
+    if (roster.maintainers.includes(login.toLowerCase())) return true;
     if (!cache.has(login)) {
       const permission = await github.rest.repos
         .getCollaboratorPermissionLevel({ owner, repo, username: login })
@@ -126,6 +135,32 @@ const hasMergedPr = async (github, context, login) => {
   return found.data.total_count > 0;
 };
 
+/** Tell whether a person gets the full limits: trusted, or with a merged PR in the repository.
+ * @param github (object): the Octokit client.
+ * @param context (object): the Actions context.
+ * @param roster (object): the result of `loadRoster`.
+ * @param login (string): the person.
+ * @return (Promise<boolean>): true for the full limits.
+ */
+const fullLimits = async (github, context, roster, login) => isTrusted(roster, login) || (await hasMergedPr(github, context, login));
+
+/** Add the trusted-contributor label to an item of a trusted author, so maintainers see it first.
+ * @param github (object): the Octokit client.
+ * @param context (object): the Actions context.
+ * @param roster (object): the result of `loadRoster`.
+ * @param item (object): the issue or PR, with `number`, `user` and `labels`.
+ * @return (Promise<boolean>): true when the label was added.
+ */
+const labelTrusted = async (github, context, roster, item) => {
+  if (!isTrusted(roster, item.user?.login) || hasLabel(item.labels, TRUSTED)) return false;
+  const { owner, repo } = context.repo;
+  await github.rest.issues
+    .createLabel({ owner, repo, name: TRUSTED, color: "5319E7", description: "Opened by a trusted contributor. Maintainers look at it first." })
+    .catch(() => {});
+  await github.rest.issues.addLabels({ owner, repo, issue_number: item.number, labels: [TRUSTED] });
+  return true;
+};
+
 /** Post a comment unless the same text is already the last comment from this workflow on the item.
  * @param github (object): the Octokit client.
  * @param context (object): the Actions context.
@@ -149,12 +184,16 @@ const commentOnce = async (github, context, number, body) => {
 
 module.exports = {
   APPROVED,
+  TRUSTED,
   LATER,
   OVERRIDE,
   commentOnce,
   hasLabel,
+  fullLimits,
   hasMergedPr,
   isFirst,
+  isTrusted,
+  labelTrusted,
   loadRoster,
   maintainerCheck,
   mistakeLine,

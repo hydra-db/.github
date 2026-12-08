@@ -1,4 +1,4 @@
-const { APPROVED, LATER, OVERRIDE, commentOnce, hasLabel, loadRoster, maintainerCheck, mistakeLine, settings } = require("./common.cjs");
+const { APPROVED, LATER, OVERRIDE, TRUSTED, commentOnce, hasLabel, isTrusted, loadRoster, maintainerCheck, mistakeLine, settings } = require("./common.cjs");
 
 const MAX_LABELS = 4;
 const MAX_RELATED = 5;
@@ -13,6 +13,7 @@ const LABEL_SPECS = {
 const PROTECTED = new Set([
   APPROVED,
   OVERRIDE,
+  TRUSTED,
   HOT_PATH,
   ...LATER,
   "pinned",
@@ -27,7 +28,7 @@ const PROTECTED = new Set([
 
 /** Parse the model answer and keep only what the rules allow.
  * @param raw (string): the structured output of the triage step.
- * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean }), `maintainer` (boolean), `hotPathEnabled` (boolean),
+ * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean }), `maintainer` (boolean), `trusted` (boolean, never closed as spam), `hotPathEnabled` (boolean),
  *   `itemSecurity` (boolean, the item already has the security label).
  * @return (object|null): `labels`, `close` ("none", "duplicate", "spam" or "question"), `duplicateOf`, `related`, `note`, `security`,
  *   `securitySummary`, `hotPath`, `summary`; null when the answer is not usable. A security item is never closed and gets no free text note.
@@ -47,7 +48,7 @@ const plan = (raw, facts) => {
   const duplicateOf = facts.kind === "issue" && isIssue(r.duplicate_of) ? r.duplicate_of : null;
   const security = r.security === true || !!facts.itemSecurity;
   let close = "none";
-  if (!security && !facts.maintainer && r.close === "spam") close = "spam";
+  if (!security && !facts.maintainer && !facts.trusted && r.close === "spam") close = "spam";
   if (!security && !facts.maintainer && r.close === "duplicate" && duplicateOf) close = "duplicate";
   if (!security && !facts.maintainer && r.close === "question" && facts.kind === "issue") close = "question";
   const related = [...new Set(Array.isArray(r.related) ? r.related : [])]
@@ -180,11 +181,13 @@ const run = async ({ github, context, core }) => {
     const got = await github.rest.issues.get({ owner, repo, issue_number: n }).catch(() => null);
     if (got) issues[n] = { pr: !!got.data.pull_request };
   }
-  const isMaintainer = maintainerCheck(github, context, await loadRoster(github, context, core), s.maintainerPermission);
+  const roster = await loadRoster(github, context, core);
+  const isMaintainer = maintainerCheck(github, context, roster, s.maintainerPermission);
   const maintainer = await isMaintainer(item.user.login);
+  const trusted = isTrusted(roster, item.user.login);
   const hotPathEnabled = !!(process.env.HOT_PATH_AREAS || "").trim();
   const itemSecurity = hasLabel(item.labels, SECURITY);
-  const p = plan(process.env.TRIAGE_RESULT || "", { kind, number, labels, issues, maintainer, hotPathEnabled, itemSecurity });
+  const p = plan(process.env.TRIAGE_RESULT || "", { kind, number, labels, issues, maintainer, trusted, hotPathEnabled, itemSecurity });
   if (!p) return core.warning("The triage answer is not valid JSON. Nothing applied.");
   core.info(
     `Triage plan: labels [${p.labels}], close ${p.close}, related [${p.related}], note ${!!p.note}, security ${p.security}, hot path ${p.hotPath}.`,

@@ -44,6 +44,22 @@ The bot assigns it to you. `/take` works only on issues with the
 A maintainer is a person with write access to the repository, or a person in
 the `maintainers` list of the repository's `.github/vouched.json`.
 
+## Contributor ladder
+
+| Level | How you get it | Open PRs | Assigned issues (`/take`) |
+|-------|----------------|----------|---------------------------|
+| New | Open your first issue or PR. | 2 | 2 |
+| Contributor | Your first PR is merged in the repository. | 10 | 10 |
+| Trusted | A maintainer adds you to the `trusted` list in `.github/vouched.json` with a PR. | 10 from the start | 10 from the start |
+| Maintainer | Write access, or the `maintainers` list in `.github/vouched.json`. | No limit | No limit |
+
+- Trusted contributors still need a linked approved issue for each PR. They
+  cannot use `/approved` or override the gate.
+- Issues and PRs from trusted contributors get the `trusted-contributor` label,
+  so maintainers look at them first.
+- Only maintainers can use `/approved` and reopen a closed PR to override the
+  gate.
+
 ## Pull request rules
 
 A bot checks each PR from a person who is not a maintainer.

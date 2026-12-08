@@ -1,5 +1,5 @@
 /** Make a fake actions/github-script environment that records every write.
- * @param options (object): `roster` (logins), `perms` (login to permission), `issues` (number to issue or PR data),
+ * @param options (object): `roster` (maintainer logins), `trusted` (trusted logins, left out of vouched.json when not given), `perms` (login to permission), `issues` (number to issue or PR data),
  *   `search` (function of the query string that returns items), `comments` (number to existing comments),
  *   `labels` (repository labels), `graphql` (function of the query and variables), `payload` (the event payload),
  *   `env` (environment values for the run).
@@ -7,6 +7,7 @@
  */
 const fake = ({
   roster = [],
+  trusted,
   perms = {},
   issues = {},
   search = () => [],
@@ -30,7 +31,7 @@ const fake = ({
       repos: {
         getContent: async () => {
           if (roster === null) throw notFound();
-          return { data: { content: Buffer.from(JSON.stringify({ maintainers: roster })).toString("base64") } };
+          return { data: { content: Buffer.from(JSON.stringify(trusted ? { maintainers: roster, trusted } : { maintainers: roster })).toString("base64") } };
         },
         getCollaboratorPermissionLevel: async ({ username }) => {
           if (!perms[username]) throw notFound();

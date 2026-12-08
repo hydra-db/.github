@@ -10,9 +10,10 @@ const APPROVED = [{ name: "approved-for-pr" }];
  * @param o (object): the author, other issues of the author, and permissions.
  * @return (Promise<object>): the record of writes.
  */
-const opened = async ({ login = "newbie", type = "User", others = [], perms = {} } = {}) => {
+const opened = async ({ login = "newbie", type = "User", others = [], perms = {}, trusted } = {}) => {
   const f = fake({
     perms,
+    trusted,
     payload: { action: "opened", issue: { number: 4, user: { login, type } } },
     search: () => [{ number: 4 }, ...others],
   });
@@ -36,12 +37,13 @@ test("no welcome for a second issue, a bot or a maintainer", async () => {
  * @param o (object): the command handler, the comment, the commenter, the issue and fake data; `search` answers the merged-PR search.
  * @return (Promise<object>): the record of writes.
  */
-const command = async ({ handler, body, who = "helper", issue = {}, perms = {}, others = {}, labels = [], search }) => {
+const command = async ({ handler, body, who = "helper", issue = {}, perms = {}, others = {}, labels = [], search, trusted }) => {
   const full = { number: 4, state: "open", user: { login: "reporter" }, labels: APPROVED, assignees: [], ...issue };
   const f = fake({
     perms,
     labels,
     search,
+    trusted,
     issues: { 4: full, ...others },
     payload: { action: "created", issue: full, comment: { id: 1, body, user: { login: who } } },
   });
@@ -191,4 +193,23 @@ test("a run removes every assignment over the limit, also one that an earlier ru
   assert.deepEqual(f.seen.comments.map((c) => c.number), [20, 10]);
   assert.match(f.seen.comments[0].body, /your limit is 2: #5, #10/);
   assert.match(f.seen.comments[1].body, /^Assigned to @helper\./);
+});
+
+test("an issue of a trusted author gets the trusted-contributor label", async () => {
+  const seen = await opened({ others: [{ number: 2 }], trusted: ["newbie"] });
+  assert.deepEqual(seen.labels, [{ number: 4, labels: ["trusted-contributor"] }]);
+  assert.deepEqual(seen.comments, []);
+  assert.deepEqual((await opened({ others: [{ number: 2 }] })).labels, []);
+});
+
+test("/approved from a trusted person is refused", async () => {
+  const seen = await command({ handler: approve, body: "/approved", who: "helper", trusted: ["helper"] });
+  assert.deepEqual(seen.labels, []);
+  assert.match(seen.comments[0].body, /only maintainers can/);
+});
+
+test("/take gives a trusted person the limit of 10 with no merged PR", async () => {
+  const held = Object.fromEntries(Array.from({ length: 2 }, (_, i) => [10 + i, { state: "open", assignees: [{ login: "helper" }] }]));
+  const seen = await command({ handler: take, body: "/take", others: held, trusted: ["helper"] });
+  assert.deepEqual(seen.assigned, [{ number: 4, assignees: ["helper"] }]);
 });

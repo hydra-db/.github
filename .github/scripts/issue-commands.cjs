@@ -1,4 +1,4 @@
-const { APPROVED, LATER, hasLabel, hasMergedPr, loadRoster, maintainerCheck, settings } = require("./common.cjs");
+const { APPROVED, LATER, fullLimits, hasLabel, loadRoster, maintainerCheck, settings } = require("./common.cjs");
 
 const APPROVE_COMMAND = /^\/approved(?:\s|$)/;
 const TAKE_COMMAND = /^\/take(?:\s|$)/;
@@ -76,7 +76,7 @@ const take = async ({ github, context, core }) => {
   if (live.assignees.length)
     return reply(`@${who} this issue is already assigned to @${live.assignees.map((a) => a.login).join(", @")}.`);
 
-  const max = (await hasMergedPr(github, context, who)) ? s.maxAssigned : s.maxAssignedNew;
+  const max = (await fullLimits(github, context, await loadRoster(github, context, core), who)) ? s.maxAssigned : s.maxAssignedNew;
   const heldBy = async () =>
     (await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: "open", assignee: who, per_page: 100 })).filter(
       (i) => !i.pull_request,
@@ -85,7 +85,7 @@ const take = async ({ github, context, core }) => {
   const limitText = (n, list) =>
     `@${who} you already have ${n} open assigned issues, and your limit is ${max}: ` +
     `${list.map((i) => `#${i.number}`).join(", ")}. The limit is ${s.maxAssignedNew} until your first PR is merged ` +
-    `in this repository, and ${s.maxAssigned} after that. Finish or drop one first.`;
+    `in this repository, and ${s.maxAssigned} after that or for a trusted contributor. Finish or drop one first.`;
   if (held.length >= max) return reply(limitText(held.length, held));
 
   await github.rest.issues.addAssignees({ owner, repo, issue_number: issue.number, assignees: [who] });

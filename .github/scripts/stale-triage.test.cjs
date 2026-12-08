@@ -417,3 +417,21 @@ test("a push or a review request sets waiting-on-review and removes waiting-on-a
   await prStatus(draft);
   assert.deepEqual(draft.seen.labels, []);
 });
+
+test("triage never closes a trusted author's item as spam, but still closes a duplicate", () => {
+  const t = { ...FACTS, trusted: true };
+  assert.equal(plan(answer({ close: "spam" }), t).close, "none");
+  assert.equal(plan(answer({ close: "duplicate", duplicate_of: 3 }), t).close, "duplicate");
+  assert.deepEqual(plan(answer({ labels: ["trusted-contributor", "bug"] }), { ...t, labels: [...FACTS.labels, "trusted-contributor"] }).labels, ["bug"]);
+});
+
+test("triage apply reads trusted from vouched.json and does not close as spam", async () => {
+  const f = fake({
+    trusted: ["newbie"],
+    labels: [{ name: "bug" }],
+    issues: { 10: { title: "X", html_url: "u", user: { login: "newbie" }, labels: [] } },
+    payload: { issue: { number: 10 } },
+  });
+  await withEnv({ TRIAGE_RESULT: answer({ close: "spam" }), HOT_PATH_AREAS: "", SLACK_OSS_WEBHOOK_URL: "" }, () => triageApply(f));
+  assert.deepEqual(f.seen.closed, []);
+});

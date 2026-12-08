@@ -22,6 +22,16 @@ repositories of the hydra-db organization.
 A maintainer is a person with write access to the repository, or a person in
 the `maintainers` list of the repository's `.github/vouched.json`.
 
+The `trusted` list in the same file (a missing list is empty) gives a person
+the full limits (10 open PRs, 10 assigned issues) before a first merged PR, and
+the `trusted-contributor` label on new issues and PRs. Triage never closes
+their items as spam. A trusted person is not a maintainer: no `/approved` and
+no gate override.
+
+```json
+{ "maintainers": ["login-a"], "trusted": ["login-b"] }
+```
+
 Each comment that closes an issue or a PR ends with: "If you think we closed
 this by mistake, tell us in #pr-discussion on Discord (https://discord.gg/HcBKJHXmnu)."
 
