@@ -39,8 +39,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RANGE: ${{ steps.range.outputs.range }}
         run: |
-          issues=$(gh api -X GET search/issues -f q="repo:$GH_REPO is:issue is:open" --jq .total_count)
-          prs=$(gh api -X GET search/issues -f q="repo:$GH_REPO is:pr is:open" --jq .total_count)
+          prs=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq '.[].number' | wc -l)
+          issues=$(( $(gh api "repos/$GH_REPO" --jq .open_issues_count) - prs ))
           body="$RUNNER_TEMP/metrics.md"
           if [ -s issue_metrics.md ]; then cat issue_metrics.md > "$body"; else printf '# Issue metrics %s\n\nNo issues were opened in this period.\n' "$RANGE" > "$body"; fi
           printf '\n## Open backlog\n\n| Kind | Open now |\n|------|----------|\n| Issues | %s |\n| PRs | %s |\n' "$issues" "$prs" >> "$body"
