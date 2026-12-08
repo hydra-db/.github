@@ -1,13 +1,17 @@
 const { APPROVED, hasLabel, loadRoster, maintainerCheck, settings } = require("./common.cjs");
 
 const HAS_OPEN_PR = "has-open-pr";
-const WAITING = "waiting-for-author";
-const CHANGES = "changes-requested";
+const WAITING = "waiting-on-author";
+const REVIEW = "waiting-on-review";
+const REBASE = "needs-rebase";
+const REBASE_TEXT =
+  "This PR has merge conflicts with the base branch. Rebase it or merge the base branch into it, then push.";
 
 const LABELS = {
   [HAS_OPEN_PR]: { color: "1D76DB", description: "An assignee has an open PR for this approved issue. The stale bot skips it." },
-  [WAITING]: { color: "FBCA04", description: "A maintainer replied last. The stale bot closes it if the author does not reply." },
-  [CHANGES]: { color: "D93F0B", description: "Changes were requested and there is no push since. The stale bot closes it." },
+  [WAITING]: { color: "FBCA04", description: "The author must reply or push. The stale bot closes it if nothing happens." },
+  [REVIEW]: { color: "0E8A16", description: "A maintainer must review this PR." },
+  [REBASE]: { color: "D93F0B", description: "The PR has merge conflicts with the base branch." },
   later: { color: "C5DEF5", description: "Valid, but we do not want it now. The stale bot skips it." },
   "needs-design": { color: "C5DEF5", description: "Valid, but it needs a design first. The stale bot skips it." },
 };
@@ -34,6 +38,8 @@ const PRS_QUERY = `query($owner: String!, $repo: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number
+        isDraft
+        mergeable
         labels(first: 50) { nodes { name } }
         headRefOid
         latestOpinionatedReviews(first: 20) { nodes { state commit { oid } } }
@@ -70,6 +76,18 @@ const lastHumanCommenter = (issue) => {
 const waitsForPush = (pr) =>
   pr.latestOpinionatedReviews.nodes.some((r) => r.state === "CHANGES_REQUESTED" && r.commit?.oid === pr.headRefOid);
 
+/** Decide the status labels of an open PR from its review state and its merge state.
+ * @param pr (object): the PR from PRS_QUERY.
+ * @return (object): label name to boolean; needs-rebase is absent while GitHub has not computed the merge state.
+ */
+const prStatus = (pr) => {
+  const author = waitsForPush(pr);
+  const wanted = { [WAITING]: author, [REVIEW]: !author && !pr.isDraft };
+  if (pr.mergeable === "CONFLICTING") wanted[REBASE] = true;
+  if (pr.mergeable === "MERGEABLE") wanted[REBASE] = false;
+  return wanted;
+};
+
 /** Compare the labels an item has with the labels it must have.
  * @param labels (object[]): the current labels.
  * @param wanted (object): label name to boolean.
@@ -104,7 +122,8 @@ const allNodes = async (github, query, vars, pick) => {
   return nodes;
 };
 
-/** Set the labels that the stale step reads: has-open-pr and waiting-for-author on issues, changes-requested on PRs.
+/** Set the labels that the stale step reads: has-open-pr and waiting-on-author on issues; waiting-on-author,
+ * waiting-on-review and needs-rebase on PRs. A PR that gets needs-rebase also gets one comment.
  * @param api (object): the github, context and core objects of actions/github-script.
  * @return (Promise<void>): nothing.
  */
@@ -130,7 +149,11 @@ const run = async ({ github, context, core }) => {
   }
   const prs = await allNodes(github, PRS_QUERY, { owner, repo }, (r) => r.repository.pullRequests);
   for (const pr of prs) {
-    await apply(pr.number, labelChanges(pr.labels.nodes, { [CHANGES]: waitsForPush(pr) }));
+    const change = labelChanges(pr.labels.nodes, prStatus(pr));
+    await apply(pr.number, change);
+    if (change.add.includes(REBASE)) {
+      await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: REBASE_TEXT });
+    }
   }
 };
 
@@ -139,3 +162,4 @@ module.exports.hasOpenPr = hasOpenPr;
 module.exports.labelChanges = labelChanges;
 module.exports.lastHumanCommenter = lastHumanCommenter;
 module.exports.waitsForPush = waitsForPush;
+module.exports.prStatus = prStatus;

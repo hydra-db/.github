@@ -35,7 +35,7 @@ test("the last human commenter skips bots and slash commands", () => {
   assert.equal(lastHumanCommenter(issue()), null);
 });
 
-test("changes-requested is set only while the reviewed commit is still the PR head", () => {
+test("waiting-on-author is set only while the reviewed commit is still the PR head", () => {
   const pr = (state, oid, head) => ({ headRefOid: head, latestOpinionatedReviews: { nodes: state ? [{ state, commit: { oid } }] : [] } });
   assert.equal(waitsForPush(pr("CHANGES_REQUESTED", "a", "a")), true);
   assert.equal(waitsForPush(pr("CHANGES_REQUESTED", "a", "b")), false);
@@ -51,16 +51,34 @@ test("labelChanges adds and removes only what differs", () => {
 test("the label pass marks issues that wait for the author and PRs that wait for a push", async () => {
   const issues = [
     issue({ number: 1, comments: [["reporter"], ["boss"]] }),
-    issue({ number: 2, comments: [["boss"], ["reporter"]], labels: ["waiting-for-author"] }),
+    issue({ number: 2, comments: [["boss"], ["reporter"]], labels: ["waiting-on-author"] }),
     issue({ number: 3, author: "boss", comments: [["boss"]] }),
     issue({ number: 4, labels: ["approved-for-pr"], assignees: ["dev"], prs: [{ state: "OPEN", author: { login: "dev" } }] }),
   ];
   const prs = [
     {
       number: 9,
-      labels: { nodes: [] },
+      isDraft: false,
+      mergeable: "MERGEABLE",
+      labels: { nodes: [{ name: "waiting-on-review" }] },
       headRefOid: "abc",
       latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED", commit: { oid: "abc" } }] },
+    },
+    {
+      number: 11,
+      isDraft: false,
+      mergeable: "CONFLICTING",
+      labels: { nodes: [{ name: "waiting-on-author" }] },
+      headRefOid: "new",
+      latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED", commit: { oid: "old" } }] },
+    },
+    {
+      number: 12,
+      isDraft: true,
+      mergeable: "UNKNOWN",
+      labels: { nodes: [{ name: "needs-rebase" }] },
+      headRefOid: "x",
+      latestOpinionatedReviews: { nodes: [] },
     },
   ];
   const page = (nodes) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
@@ -70,11 +88,19 @@ test("the label pass marks issues that wait for the author and PRs that wait for
   });
   await staleLabels(f);
   assert.deepEqual(f.seen.labels, [
-    { number: 1, labels: ["waiting-for-author"] },
+    { number: 1, labels: ["waiting-on-author"] },
     { number: 4, labels: ["has-open-pr"] },
-    { number: 9, labels: ["changes-requested"] },
+    { number: 9, labels: ["waiting-on-author"] },
+    { number: 11, labels: ["waiting-on-review", "needs-rebase"] },
   ]);
-  assert.deepEqual(f.seen.removed, [{ number: 2, name: "waiting-for-author" }]);
+  assert.deepEqual(f.seen.removed, [
+    { number: 2, name: "waiting-on-author" },
+    { number: 9, name: "waiting-on-review" },
+    { number: 11, name: "waiting-on-author" },
+  ]);
+  assert.deepEqual(f.seen.comments, [
+    { number: 11, body: "This PR has merge conflicts with the base branch. Rebase it or merge the base branch into it, then push." },
+  ]);
 });
 
 const FACTS = { kind: "issue", number: 10, labels: ["bug", "area: cli", "approved-for-pr"], issues: { 3: { pr: false }, 4: { pr: true }, 5: { pr: false } }, maintainer: false };
@@ -364,4 +390,30 @@ test("no second security message after a delivered one", async () => {
     env: { HOT_PATH_AREAS: "", TRIAGE_RESULT: answer({ security: true, security_summary: "Token in logs." }) },
   });
   assert.equal(seen.posts.length, 0);
+});
+
+test("plan closes a clear usage question on an issue only", () => {
+  assert.equal(plan(answer({ close: "question" }), FACTS).close, "question");
+  assert.equal(plan(answer({ close: "question" }), { ...FACTS, kind: "pr" }).close, "none");
+  assert.equal(plan(answer({ close: "question" }), { ...FACTS, maintainer: true }).close, "none");
+  assert.equal(plan(answer({ close: "question", security: true }), FACTS).close, "none");
+});
+
+test("the question reply points to Discord and ends with the Discord line", () => {
+  const body = commentFor({ close: "question", related: [], note: "" }, "issue", "https://discord.gg/HcBKJHXmnu");
+  assert.match(body, /^Thank you for the question\. Please ask questions in our Discord server \(https:\/\/discord\.gg\/HcBKJHXmnu\)\. Issues are for bug reports and feature requests/);
+  assert.ok(body.endsWith(DISCORD));
+});
+
+const prStatus = require("./pr-status.cjs");
+test("a push or a review request sets waiting-on-review and removes waiting-on-author", async () => {
+  const f = fake({ payload: { action: "synchronize", pull_request: { number: 9 } } });
+  f.github.rest.pulls.get = async () => ({ data: { state: "open", draft: false, labels: [{ name: "waiting-on-author" }] } });
+  await prStatus(f);
+  assert.deepEqual(f.seen.labels, [{ number: 9, labels: ["waiting-on-review"] }]);
+  assert.deepEqual(f.seen.removed, [{ number: 9, name: "waiting-on-author" }]);
+  const draft = fake({ payload: { action: "opened", pull_request: { number: 9 } } });
+  draft.github.rest.pulls.get = async () => ({ data: { state: "open", draft: true, labels: [] } });
+  await prStatus(draft);
+  assert.deepEqual(draft.seen.labels, []);
 });

@@ -5,7 +5,8 @@ name: Triage
 # the repository labels and the other issues to a file. Claude can only read
 # that file and returns JSON. It never sees PR code as a checkout and cannot run commands.
 # Job "apply" checks the JSON against fixed rules and then adds labels, posts
-# one comment, and closes only clear duplicates or clear spam.
+# one comment, and closes only clear duplicates, clear spam and clear usage
+# questions (with the Discord link).
 # Security (every repository): it adds the security label, posts a note that
 # points to private reporting, never closes the item, and posts one Slack
 # message that starts with <!channel>.
@@ -103,7 +104,8 @@ jobs:
               and the area. Use only label names from the "Labels in this repository" list. Return [] when none fit.
             - close: "spam" only when the item is clearly spam, advertising or empty of content.
               "duplicate" only for an issue that clearly reports the same problem or asks for the same change as one
-              other issue in the list. Otherwise "none". When you are not sure, use "none".
+              other issue in the list. "question" only for an issue that clearly asks how to use the project and
+              reports no bug and asks for no change. Otherwise "none". When you are not sure, use "none".
             - duplicate_of: the number of that other issue, or null.
             - related: up to 5 issue numbers from the list that are about the same topic. Return [] when none.
             - pr_matches_issue: for a pull request, false only when the changed files clearly do not do what the
@@ -122,7 +124,7 @@ jobs:
             --max-turns 6
             --allowedTools Read
             --disallowedTools Bash,Edit,MultiEdit,Write,NotebookEdit,WebFetch,WebSearch,Task
-            --json-schema '{"type":"object","additionalProperties":false,"required":["labels","close","duplicate_of","related","pr_matches_issue","pr_note","hot_path","hot_path_summary","security","security_summary","reason"],"properties":{"labels":{"type":"array","items":{"type":"string"}},"close":{"type":"string","enum":["none","duplicate","spam"]},"duplicate_of":{"type":["integer","null"]},"related":{"type":"array","items":{"type":"integer"}},"pr_matches_issue":{"type":["boolean","null"]},"pr_note":{"type":"string"},"hot_path":{"type":"boolean"},"hot_path_summary":{"type":"string"},"security":{"type":"boolean"},"security_summary":{"type":"string"},"reason":{"type":"string"}}}'
+            --json-schema '{"type":"object","additionalProperties":false,"required":["labels","close","duplicate_of","related","pr_matches_issue","pr_note","hot_path","hot_path_summary","security","security_summary","reason"],"properties":{"labels":{"type":"array","items":{"type":"string"}},"close":{"type":"string","enum":["none","duplicate","spam","question"]},"duplicate_of":{"type":["integer","null"]},"related":{"type":"array","items":{"type":"integer"}},"pr_matches_issue":{"type":["boolean","null"]},"pr_note":{"type":"string"},"hot_path":{"type":"boolean"},"hot_path_summary":{"type":"string"},"security":{"type":"boolean"},"security_summary":{"type":"string"},"reason":{"type":"string"}}}'
 
   apply:
     needs: analyze

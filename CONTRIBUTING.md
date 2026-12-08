@@ -7,6 +7,10 @@ does not have its own CONTRIBUTING.md. Read it before you open a pull request
 Talk to us on [Discord](https://discord.gg/HcBKJHXmnu). We run hackathons there,
 and we discuss issues and PRs in `#pr-discussion`.
 
+Ask questions in our [Discord server](https://discord.gg/HcBKJHXmnu). Issues
+are for bug reports and feature requests. The bot closes an issue that is only
+a usage question and points to Discord.
+
 ## The flow
 
 We use an issue-first flow, so that we can agree on each change before you
@@ -77,6 +81,19 @@ A bot runs each day.
   never closed.
 
 Any reply or push removes the `stale` label.
+
+The bot also keeps these labels up to date:
+
+- `waiting-on-review`: a maintainer must review the PR. It is set when you open
+  the PR, push to it, mark it ready, or request a review again.
+- `waiting-on-author`: the author must reply or push. Only these items can go
+  stale.
+- `needs-rebase`: the PR has merge conflicts. The bot adds one comment. Rebase
+  or merge the base branch, then push. The label goes away when the conflicts
+  are gone.
+
+The bot locks a closed issue or PR after 30 days with no activity. To continue,
+open a new issue with the issue forms and link the old one.
 
 ## Triage
 

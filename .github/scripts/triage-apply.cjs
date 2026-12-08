@@ -19,15 +19,17 @@ const PROTECTED = new Set([
   SECURITY,
   "stale",
   "has-open-pr",
-  "waiting-for-author",
-  "changes-requested",
+  "waiting-on-author",
+  "waiting-on-review",
+  "needs-rebase",
+  "metrics",
 ]);
 
 /** Parse the model answer and keep only what the rules allow.
  * @param raw (string): the structured output of the triage step.
  * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean }), `maintainer` (boolean), `hotPathEnabled` (boolean),
  *   `itemSecurity` (boolean, the item already has the security label).
- * @return (object|null): `labels`, `close` ("none", "duplicate" or "spam"), `duplicateOf`, `related`, `note`, `security`,
+ * @return (object|null): `labels`, `close` ("none", "duplicate", "spam" or "question"), `duplicateOf`, `related`, `note`, `security`,
  *   `securitySummary`, `hotPath`, `summary`; null when the answer is not usable. A security item is never closed and gets no free text note.
  */
 const plan = (raw, facts) => {
@@ -47,6 +49,7 @@ const plan = (raw, facts) => {
   let close = "none";
   if (!security && !facts.maintainer && r.close === "spam") close = "spam";
   if (!security && !facts.maintainer && r.close === "duplicate" && duplicateOf) close = "duplicate";
+  if (!security && !facts.maintainer && r.close === "question" && facts.kind === "issue") close = "question";
   const related = [...new Set(Array.isArray(r.related) ? r.related : [])]
     .filter((n) => isIssue(n) && n !== duplicateOf)
     .slice(0, MAX_RELATED);
@@ -94,6 +97,12 @@ const referencedNumbers = (raw) => {
 const commentFor = (p, kind, discordUrl) => {
   const noun = kind === "pr" ? "PR" : "issue";
   if (p.close === "spam") return `We closed this ${noun} because it looks like spam.\n\n${mistakeLine(discordUrl)}`;
+  if (p.close === "question")
+    return (
+      `Thank you for the question. Please ask questions in our Discord server (${discordUrl}). ` +
+      "Issues are for bug reports and feature requests, so we closed this one.\n\n" +
+      mistakeLine(discordUrl)
+    );
   if (p.close === "duplicate")
     return (
       `This issue looks like a duplicate of #${p.duplicateOf}, so we closed it. Add new details to #${p.duplicateOf}.\n\n` +

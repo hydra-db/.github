@@ -1,7 +1,9 @@
 name: PR gate
 
 # Called on pull_request_target. Runs the issue-link gate, the open-PR cap and
-# the first-PR welcome, and posts at most one comment on the PR.
+# the first-PR welcome, and posts at most one comment on the PR. Then it sets
+# waiting-on-review when the PR is opened, pushed to, made ready, or a review
+# is requested again.
 # It never checks out or runs code from the PR.
 
 on:
@@ -68,3 +70,10 @@ jobs:
         with:
           script: |
             await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/pr-gate.cjs`)({ github, context, core });
+      - if: >-
+          !cancelled() && steps.gate.outputs.open == 'true'
+          && contains(fromJSON('["opened","reopened","synchronize","ready_for_review","review_requested"]'), github.event.action)
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/.hydra-tools/.github/scripts/pr-status.cjs`)({ github, context, core });

@@ -10,7 +10,7 @@ const reusable = files.filter((f) => read(f).includes("workflow_call:"));
 const caller = readFileSync(join(__dirname, "../../workflow-templates/contributors.yml"), "utf8");
 
 test("every reusable workflow is listed in the caller template", () => {
-  assert.equal(reusable.length, 6);
+  assert.equal(reusable.length, 7);
   for (const f of reusable) assert.match(caller, new RegExp(`hydra-db/\\.github/\\.github/workflows/${f}@main`), f);
 });
 
@@ -67,4 +67,11 @@ test("stale never closes later, needs-design, pinned or security items", () => {
   const text = read("stale.yml");
   assert.match(text, /exempt-issue-labels: has-open-pr,later,needs-design,pinned,security/);
   assert.match(text, /exempt-pr-labels: later,needs-design,pinned,security/);
+  assert.match(text, /only-issue-labels: waiting-on-author\n\s+only-pr-labels: waiting-on-author\n/);
+});
+
+test("metrics is off unless the caller turns it on", () => {
+  assert.match(read("metrics.yml"), /enabled:\n(?:.*\n)*? {8}default: false/);
+  assert.match(read("metrics.yml"), /^    if: inputs\.enabled$/m);
+  assert.match(caller, /metrics\.yml@main\n\s+with:\n\s+enabled: false/);
 });
