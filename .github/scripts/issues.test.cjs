@@ -162,3 +162,33 @@ test("when one person takes two issues at once over the limit, the later assignm
   assert.deepEqual(f.seen.unassigned, [{ number: 4, assignees: ["helper"] }]);
   assert.match(f.seen.comments.at(-1).body, /you already have 2 open assigned issues, and your limit is 2: #5, #6/);
 });
+
+test("a run removes every assignment over the limit, also one that an earlier run kept", async () => {
+  const f = fake({
+    issues: {
+      10: { state: "open", labels: APPROVED, assignees: [] },
+      20: { state: "open", labels: APPROVED, assignees: [] },
+      5: { state: "open", labels: APPROVED, assignees: [{ login: "helper" }] },
+    },
+    payload: { issue: { number: 10, state: "open", labels: APPROVED, assignees: [] }, comment: { id: 2, body: "/take", user: { login: "helper" } } },
+  });
+  const add = f.github.rest.issues.addAssignees;
+  f.github.rest.issues.addAssignees = async (args) => {
+    f.issues[20].assignees = [{ login: "helper" }];
+    return add(args);
+  };
+  const removeAssignees = f.github.rest.issues.removeAssignees;
+  f.github.rest.issues.removeAssignees = async (args) => {
+    f.issues[args.issue_number].assignees = f.issues[args.issue_number].assignees.filter((a) => !args.assignees.includes(a.login));
+    return removeAssignees(args);
+  };
+  const at = { 5: "2026-12-01T00:00:00Z", 10: "2026-12-08T10:00:00Z", 20: "2026-12-08T10:00:00Z" };
+  f.github.rest.issues.listEvents = async ({ issue_number }) => ({
+    data: [{ event: "assigned", assignee: { login: "helper" }, created_at: at[issue_number] }],
+  });
+  await take(f);
+  assert.deepEqual(f.seen.unassigned, [{ number: 20, assignees: ["helper"] }]);
+  assert.deepEqual(f.seen.comments.map((c) => c.number), [20, 10]);
+  assert.match(f.seen.comments[0].body, /your limit is 2: #5, #10/);
+  assert.match(f.seen.comments[1].body, /^Assigned to @helper\./);
+});

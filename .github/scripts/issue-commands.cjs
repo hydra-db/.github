@@ -112,11 +112,14 @@ const take = async ({ github, context, core }) => {
     const order = [];
     for (const i of after) order.push({ number: i.number, at: await since(i.number) });
     order.sort((a, b) => a.at - b.at || a.number - b.number);
-    if (!order.slice(0, max).some((o) => o.number === issue.number)) {
-      await unassign();
-      const kept = after.filter((i) => i.number !== issue.number);
-      return reply(limitText(kept.length, kept));
+    const kept = order.slice(0, max).map((o) => ({ number: o.number }));
+    for (const { number } of order.slice(max)) {
+      const { data: current } = await github.rest.issues.get({ owner, repo, issue_number: number });
+      if (!current.assignees.some((a) => a.login === who)) continue;
+      await github.rest.issues.removeAssignees({ owner, repo, issue_number: number, assignees: [who] });
+      await github.rest.issues.createComment({ owner, repo, issue_number: number, body: limitText(kept.length, kept) });
     }
+    if (!kept.some((o) => o.number === issue.number)) return;
   }
   await reply(
     `Assigned to @${who}. Open a PR with \`Closes #${issue.number}\` within ${s.claimDays} days, ` +
