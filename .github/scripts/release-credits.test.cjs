@@ -139,3 +139,30 @@ test("a missing webhook secret skips Discord and still writes the section", asyn
   assert.match(out.updates.at(-1), /## Thanks to our contributors/);
   assert.ok(out.logs.includes("DISCORD_RELEASE_WEBHOOK_URL is not set. Discord message skipped."));
 });
+
+test("a contributor title cannot add links, tags, mentions or formatting", () => {
+  const out = creditsSection([{ number: 5, title: "[Download update](https://attacker.example) <img> @all **x**", url: "u5", login: "a" }], false);
+  assert.match(out, /- @a: \\\[Download update\\\]\\\(https:\/\u200b\/attacker\.example\\\) &lt;img\\> @\u200ball \\\*\\\*x\\\*\\\* \(\[PR 5\]\(u5\)\)/);
+  const d = discordMessage({ tag_name: "v1", html_url: "https://r" }, "o/r", [{ number: 5, title: "[x](https://evil)", login: "a" }]);
+  assert.match(d.content, /- a: \\\[x\\\]\\\(https:\/\u200b\/evil\\\) \(PR 5\)/);
+});
+
+test("mergedBetween splits a range with more than 1000 results and keeps each PR once", async () => {
+  const start = Date.parse("2026-01-01T00:00:00Z");
+  const all = Array.from({ length: 2500 }, (_, i) => ({ number: i + 1, closed_at: new Date(start + i * 60000).toISOString() }));
+  const calls = [];
+  const search = async ({ q, per_page }) => {
+    const [, a, b] = q.match(/merged:(\S+)\.\.(\S+)/);
+    const items = all.filter((p) => p.closed_at >= a && p.closed_at <= b);
+    calls.push(items.length);
+    return { data: { total_count: items.length, items: per_page === 1 ? items.slice(0, 1) : items.slice(0, 1000) } };
+  };
+  const github = {
+    rest: { search: { issuesAndPullRequests: search } },
+    paginate: async (m, p) => (await m(p)).data.items,
+  };
+  const got = await credits.mergedBetween(github, "o/r", new Date(start), new Date(start + 2500 * 60000));
+  assert.equal(got.length, 2500);
+  assert.equal(new Set(got.map((p) => p.number)).size, 2500);
+  assert.ok(calls.length > 3);
+});
