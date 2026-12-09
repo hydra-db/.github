@@ -62,16 +62,28 @@ test("the triage model step has a read-only token, no action with tools, and onl
 test("every closing message in the stale workflow has the Discord line", () => {
   const text = read("stale.yml");
   for (const key of ["close-issue-message", "close-pr-message"]) {
-    const block = text.split(`${key}: >`)[1].split(/\n {10}\S/)[0];
-    assert.match(block, /If you think we closed this by mistake, tell us in #pr-discussion on Discord \(\$\{\{ inputs\.discord-url \}\}\)\./, key);
+    const blocks = text.split(`${key}: >`).slice(1);
+    assert.ok(blocks.length > 0, key);
+    for (const block of blocks.map((b) => b.split(/\n {10}\S/)[0])) {
+      assert.match(block, /If you think we closed this by mistake, tell us in #pr-discussion on Discord \(\$\{\{ inputs\.discord-url \}\}\)\./, key);
+    }
   }
 });
 
 test("stale never closes later, needs-design, pinned or security items", () => {
   const text = read("stale.yml");
   assert.match(text, /exempt-issue-labels: has-open-pr,later,needs-design,pinned,security/);
-  assert.match(text, /exempt-pr-labels: later,needs-design,pinned,security/);
+  assert.equal(text.match(/exempt-pr-labels: later,needs-design,pinned,security\n/g)?.length, 2);
+  assert.equal(text.match(/exempt-pr-labels:/g).length, 2);
   assert.match(text, /only-issue-labels: waiting-on-author\n\s+only-pr-labels: waiting-on-author\n/);
+});
+
+test("the needs-rebase job closes only needs-rebase PRs and never issues", () => {
+  const job = read("stale.yml").split("  stale-rebase:")[1].split("\n  lock:")[0];
+  assert.match(job, /only-pr-labels: needs-rebase\n/);
+  assert.match(job, /days-before-issue-stale: -1\n/);
+  assert.match(job, /days-before-issue-close: -1\n/);
+  assert.doesNotMatch(job, /only-issue-labels|any-of/);
 });
 
 test("metrics is off unless the caller turns it on", () => {
