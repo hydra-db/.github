@@ -12,6 +12,7 @@ const LABELS = {
   [WAITING]: { color: "FBCA04", description: "The author must reply or push. The stale bot closes it if nothing happens." },
   [REVIEW]: { color: "0E8A16", description: "A maintainer must review this PR." },
   [REBASE]: { color: "D93F0B", description: "The PR has merge conflicts with the base branch." },
+  "stale-rebase": { color: "EDEDED", description: "The PR has merge conflicts and no activity. The stale bot closes it if nothing happens." },
   later: { color: "C5DEF5", description: "Valid, but we do not want it now. The stale bot skips it." },
   "needs-design": { color: "C5DEF5", description: "Valid, but it needs a design first. The stale bot skips it." },
 };

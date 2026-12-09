@@ -123,7 +123,8 @@ jobs:
             If you think we closed this by mistake, tell us in #pr-discussion on Discord (${{ inputs.discord-url }}).
 
   stale-rebase:
-    # A separate job: the needs-rebase timer differs from the waiting-on-author one.
+    # A separate job with its own marker label: the needs-rebase timer differs from the
+    # waiting-on-author one. A PR with both labels follows the waiting-on-author policy only.
     needs: labels
     runs-on: ubuntu-latest
     permissions:
@@ -133,12 +134,12 @@ jobs:
       - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
         with:
           only-pr-labels: needs-rebase
-          exempt-pr-labels: later,needs-design,pinned,security
+          exempt-pr-labels: later,needs-design,pinned,security,waiting-on-author
           days-before-issue-stale: -1
           days-before-issue-close: -1
           days-before-pr-stale: ${{ inputs.days-before-rebase-stale }}
           days-before-pr-close: ${{ inputs.days-before-rebase-close }}
-          stale-pr-label: stale
+          stale-pr-label: stale-rebase
           operations-per-run: 200
           debug-only: ${{ inputs.debug-only }}
           stale-pr-message: >

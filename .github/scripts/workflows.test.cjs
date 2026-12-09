@@ -73,7 +73,7 @@ test("every closing message in the stale workflow has the Discord line", () => {
 test("stale never closes later, needs-design, pinned or security items", () => {
   const text = read("stale.yml");
   assert.match(text, /exempt-issue-labels: has-open-pr,later,needs-design,pinned,security/);
-  assert.equal(text.match(/exempt-pr-labels: later,needs-design,pinned,security\n/g)?.length, 2);
+  assert.equal(text.match(/exempt-pr-labels: later,needs-design,pinned,security(,waiting-on-author)?\n/g)?.length, 2);
   assert.equal(text.match(/exempt-pr-labels:/g).length, 2);
   assert.match(text, /only-issue-labels: waiting-on-author\n\s+only-pr-labels: waiting-on-author\n/);
 });
@@ -81,6 +81,10 @@ test("stale never closes later, needs-design, pinned or security items", () => {
 test("the needs-rebase job closes only needs-rebase PRs and never issues", () => {
   const job = read("stale.yml").split("  stale-rebase:")[1].split("\n  lock:")[0];
   assert.match(job, /only-pr-labels: needs-rebase\n/);
+  // Its own marker, so the waiting-on-author job's stale label never starts its close timer,
+  // and waiting-on-author PRs follow only that job.
+  assert.match(job, /stale-pr-label: stale-rebase\n/);
+  assert.match(job, /exempt-pr-labels: [\w,-]*waiting-on-author/);
   assert.match(job, /days-before-issue-stale: -1\n/);
   assert.match(job, /days-before-issue-close: -1\n/);
   assert.doesNotMatch(job, /only-issue-labels|any-of/);

@@ -94,8 +94,10 @@ A bot runs each day.
   days, the bot marks the PR `stale`. If there is still no push after 2 more
   days, the bot closes it.
 - **PRs with merge conflicts.** When a PR has the `needs-rebase` label and no
-  activity for 7 days, the bot marks it `stale`. If there is still no activity
-  after 7 more days, the bot closes it. You can reopen it after you rebase it.
+  activity for 7 days, the bot marks it `stale-rebase`. If there is still no
+  activity after 7 more days, the bot closes it. You can reopen it after you
+  rebase it. A PR that also waits for a push after a change request follows the
+  rule above instead.
 - Items with the `later`, `needs-design`, `pinned` or `security` label are
   never closed.
 
