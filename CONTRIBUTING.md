@@ -93,6 +93,11 @@ A bot runs each day.
 - **PRs.** When a reviewer requested changes and there is no new commit for 5
   days, the bot marks the PR `stale`. If there is still no push after 2 more
   days, the bot closes it.
+- **PRs with merge conflicts.** When a PR has the `needs-rebase` label and no
+  activity for 7 days, the bot marks it `stale-rebase`. If there is still no
+  activity after 7 more days, the bot closes it. You can reopen it after you
+  rebase it. A PR that also waits for a push after a change request follows the
+  rule above instead.
 - Items with the `later`, `needs-design`, `pinned` or `security` label are
   never closed.
 
@@ -102,8 +107,8 @@ The bot also keeps these labels up to date:
 
 - `waiting-on-review`: a maintainer must review the PR. It is set when you open
   the PR, push to it, mark it ready, or request a review again.
-- `waiting-on-author`: the author must reply or push. Only these items can go
-  stale.
+- `waiting-on-author`: the author must reply or push. These items, and PRs
+  with `needs-rebase`, can go stale.
 - `needs-rebase`: the PR has merge conflicts. The bot adds one comment. Rebase
   or merge the base branch, then push. The label goes away when the conflicts
   are gone.
