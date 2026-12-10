@@ -70,9 +70,9 @@ test("every closing message in the stale workflow has the Discord line", () => {
   }
 });
 
-test("stale never closes later, needs-design, pinned or security items", () => {
+test("stale never closes approved-for-pr, later, needs-design, pinned or security items", () => {
   const text = read("stale.yml");
-  assert.match(text, /exempt-issue-labels: has-open-pr,later,needs-design,pinned,security/);
+  assert.match(text, /exempt-issue-labels: approved-for-pr,has-open-pr,later,needs-design,pinned,security/);
   assert.equal(text.match(/exempt-pr-labels: later,needs-design,pinned,security(,waiting-on-author)?\n/g)?.length, 2);
   assert.equal(text.match(/exempt-pr-labels:/g).length, 2);
   assert.match(text, /only-issue-labels: waiting-on-author\n\s+only-pr-labels: waiting-on-author\n/);

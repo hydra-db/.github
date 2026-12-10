@@ -35,6 +35,12 @@ on:
           turns off the hot-path label and the Slack message. Only hydra-db/hydradb sets it.
         type: string
         default: ""
+      allowed-labels:
+        description: >-
+          The only labels triage may add, separated by commas or new lines. Empty (the default) allows every
+          repository label that is not protected. Set it when the repository has labels that gate its own checks.
+        type: string
+        default: ""
       slack-mentions:
         description: Slack user IDs to tag in the hot path message, separated by spaces.
         type: string
@@ -124,6 +130,7 @@ jobs:
           MAINTAINER_PERMISSION: ${{ inputs.maintainer-permission }}
           HOT_PATH_AREAS: ${{ inputs.hot-path-areas }}
           SLACK_MENTIONS: ${{ inputs.slack-mentions }}
+          TRIAGE_ALLOWED_LABELS: ${{ inputs.allowed-labels }}
           SLACK_OSS_WEBHOOK_URL: ${{ secrets.SLACK_OSS_WEBHOOK_URL }}
         with:
           script: |

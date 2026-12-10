@@ -24,12 +24,15 @@ const PROTECTED = new Set([
   "waiting-on-review",
   "needs-rebase",
   "metrics",
+  // Gate labels that repositories read to skip their own checks (selfgraph precheck): never from the model.
+  "tests-ok",
+  "size-ok",
 ]);
 
 /** Parse the model answer and keep only what the rules allow.
  * @param raw (string): the structured output of the triage step.
  * @param facts (object): `kind` ("issue" or "pr"), `number`, `labels` (names in the repository), `issues` (number to { pr: boolean, open: boolean }), `maintainer` (boolean), `trusted` (boolean, never closed as spam), `hotPathEnabled` (boolean),
- *   `itemSecurity` (boolean, the item already has the security label).
+ *   `itemSecurity` (boolean, the item already has the security label), `allowed` (string[] or null, the only labels triage may add; null allows every label not protected).
  * @return (object|null): `labels`, `close` ("none", "duplicate", "spam" or "question"), `duplicateOf`, `related`, `note`, `security`,
  *   `securitySummary`, `hotPath`, `summary`; null when the answer is not usable. A security item is never closed and gets no free text note.
  */
@@ -43,7 +46,7 @@ const plan = (raw, facts) => {
   if (!r || typeof r !== "object") return null;
   const isIssue = (n) => Number.isInteger(n) && n !== facts.number && facts.issues[n] && !facts.issues[n].pr;
   const labels = [...new Set(Array.isArray(r.labels) ? r.labels : [])]
-    .filter((l) => typeof l === "string" && facts.labels.includes(l) && !PROTECTED.has(l))
+    .filter((l) => typeof l === "string" && facts.labels.includes(l) && !PROTECTED.has(l) && (!facts.allowed || facts.allowed.includes(l)))
     .slice(0, MAX_LABELS);
   const duplicateOf = facts.kind === "issue" && isIssue(r.duplicate_of) ? r.duplicate_of : null;
   const security = r.security === true || !!facts.itemSecurity;
@@ -75,6 +78,15 @@ const plan = (raw, facts) => {
     hotPath,
     summary: hotPath ? lines(r.hot_path_summary, 3) : "",
   };
+};
+
+/** Read the caller's allowed-labels input. Label names can have spaces, so names are split on commas and newlines.
+ * @param raw (string|undefined): the input.
+ * @return (string[]|null): the names, or null when the input is empty (every label that is not protected is allowed).
+ */
+const allowedLabels = (raw) => {
+  const names = (raw || "").split(/[,\n]/).map((l) => l.trim()).filter(Boolean);
+  return names.length ? names : null;
 };
 
 /** List the issue numbers that a raw triage answer refers to, so that only those are looked up.
@@ -189,7 +201,8 @@ const run = async ({ github, context, core }) => {
   const trusted = isTrusted(roster, item.user.login);
   const hotPathEnabled = !!(process.env.HOT_PATH_AREAS || "").trim();
   const itemSecurity = hasLabel(item.labels, SECURITY);
-  const p = plan(process.env.TRIAGE_RESULT || "", { kind, number, labels, issues, maintainer, trusted, hotPathEnabled, itemSecurity });
+  const allowed = allowedLabels(process.env.TRIAGE_ALLOWED_LABELS);
+  const p = plan(process.env.TRIAGE_RESULT || "", { kind, number, labels, issues, maintainer, trusted, hotPathEnabled, itemSecurity, allowed });
   if (!p) return core.warning("The triage answer is not valid JSON. Nothing applied.");
   core.info(
     `Triage plan: labels [${p.labels}], close ${p.close}, related [${p.related}], note ${!!p.note}, security ${p.security}, hot path ${p.hotPath}.`,
@@ -241,6 +254,7 @@ const run = async ({ github, context, core }) => {
 
 module.exports = run;
 module.exports.commentFor = commentFor;
+module.exports.allowedLabels = allowedLabels;
 module.exports.plan = plan;
 module.exports.referencedNumbers = referencedNumbers;
 module.exports.slackMessage = slackMessage;
