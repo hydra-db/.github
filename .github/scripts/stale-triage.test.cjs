@@ -2,10 +2,11 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const staleLabels = require("./stale-labels.cjs");
 const { buildContext } = require("./triage-collect.cjs");
-const { commentFor, plan, referencedNumbers } = require("./triage-apply.cjs");
+const { allowedLabels, commentFor, plan, referencedNumbers } = require("./triage-apply.cjs");
 const { fake } = require("./fake-github.cjs");
 
 const { hasOpenPr, labelChanges, lastHumanCommenter, waitsForPush } = staleLabels;
+const prLabels = staleLabels.prStatus;
 const DISCORD = "If you think we closed this by mistake, tell us in #pr-discussion on Discord (https://discord.gg/HcBKJHXmnu).";
 
 /** Make an issue node as ISSUES_QUERY returns it.
@@ -43,6 +44,12 @@ test("waiting-on-author is set only while the reviewed commit is still the PR he
   assert.equal(waitsForPush(pr(null, "a", "a")), false);
 });
 
+test("a maintainer's PR is never marked for the stale jobs to close", () => {
+  const pr = { isDraft: false, mergeable: "CONFLICTING", headRefOid: "a", latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED", commit: { oid: "a" } }] } };
+  assert.deepEqual(prLabels(pr), { "waiting-on-author": true, "waiting-on-review": false, "needs-rebase": true });
+  assert.deepEqual(prLabels(pr, true), { "waiting-on-author": false, "waiting-on-review": false, "needs-rebase": false });
+});
+
 test("labelChanges adds and removes only what differs", () => {
   assert.deepEqual(labelChanges([{ name: "a" }], { a: true, b: true, c: false }), { add: ["b"], remove: [] });
   assert.deepEqual(labelChanges([{ name: "a" }, { name: "c" }], { a: false, c: true }), { add: [], remove: ["a"] });
@@ -54,6 +61,7 @@ test("the label pass marks issues that wait for the author and PRs that wait for
     issue({ number: 2, comments: [["boss"], ["reporter"]], labels: ["waiting-on-author"] }),
     issue({ number: 3, author: "boss", comments: [["boss"]] }),
     issue({ number: 4, labels: ["approved-for-pr"], assignees: ["dev"], prs: [{ state: "OPEN", author: { login: "dev" } }] }),
+    issue({ number: 5, labels: ["approved-for-pr"], comments: [["reporter"], ["boss"]] }),
   ];
   const prs = [
     {
@@ -71,6 +79,15 @@ test("the label pass marks issues that wait for the author and PRs that wait for
       labels: { nodes: [{ name: "waiting-on-author" }] },
       headRefOid: "new",
       latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED", commit: { oid: "old" } }] },
+    },
+    {
+      number: 13,
+      author: { login: "boss" },
+      isDraft: false,
+      mergeable: "CONFLICTING",
+      labels: { nodes: [{ name: "waiting-on-author" }] },
+      headRefOid: "m",
+      latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED", commit: { oid: "m" } }] },
     },
     {
       number: 12,
@@ -97,6 +114,7 @@ test("the label pass marks issues that wait for the author and PRs that wait for
     { number: 2, name: "waiting-on-author" },
     { number: 9, name: "waiting-on-review" },
     { number: 11, name: "waiting-on-author" },
+    { number: 13, name: "waiting-on-author" },
   ]);
   assert.deepEqual(f.seen.comments, [
     { number: 11, body: "This PR has merge conflicts with the base branch. Rebase it or merge the base branch into it, then push." },
@@ -109,6 +127,19 @@ const answer = (o) => JSON.stringify({ labels: [], close: "none", duplicate_of: 
 test("plan keeps only labels that exist and that triage may set", () => {
   const p = plan(answer({ labels: ["bug", "nope", "approved-for-pr", "area: cli", "bug"] }), FACTS);
   assert.deepEqual(p.labels, ["bug", "area: cli"]);
+});
+
+test("plan never adds the gate labels that repositories read to skip their checks", () => {
+  const facts = { ...FACTS, kind: "pr", labels: ["bug", "tests-ok", "size-ok", "gate-override", "approved-for-pr"] };
+  assert.deepEqual(plan(answer({ labels: ["tests-ok", "size-ok", "gate-override", "approved-for-pr", "bug"] }), facts).labels, ["bug"]);
+});
+
+test("plan adds only the caller's allowed labels when the caller sets them", () => {
+  const facts = { ...FACTS, labels: ["bug", "area: cli", "question"], allowed: allowedLabels("bug,\n area: cli \n") };
+  assert.deepEqual(facts.allowed, ["bug", "area: cli"]);
+  assert.deepEqual(plan(answer({ labels: ["question", "area: cli", "bug"] }), facts).labels, ["area: cli", "bug"]);
+  assert.equal(allowedLabels(""), null);
+  assert.equal(allowedLabels(undefined), null);
 });
 
 test("plan closes a duplicate only of a real other issue", () => {

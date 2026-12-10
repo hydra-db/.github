@@ -39,6 +39,7 @@ const PRS_QUERY = `query($owner: String!, $repo: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number
+        author { login }
         isDraft
         mergeable
         labels(first: 50) { nodes { name } }
@@ -78,14 +79,17 @@ const waitsForPush = (pr) =>
   pr.latestOpinionatedReviews.nodes.some((r) => r.state === "CHANGES_REQUESTED" && r.commit?.oid === pr.headRefOid);
 
 /** Decide the status labels of an open PR from its review state and its merge state.
+ * A maintainer's PR never gets waiting-on-author or needs-rebase: the stale jobs close only PRs with those labels.
  * @param pr (object): the PR from PRS_QUERY.
+ * @param maintainer (boolean): whether the PR author is a maintainer.
  * @return (object): label name to boolean; needs-rebase is absent while GitHub has not computed the merge state.
  */
-const prStatus = (pr) => {
+const prStatus = (pr, maintainer = false) => {
   const author = waitsForPush(pr);
-  const wanted = { [WAITING]: author, [REVIEW]: !author && !pr.isDraft };
-  if (pr.mergeable === "CONFLICTING") wanted[REBASE] = true;
-  if (pr.mergeable === "MERGEABLE") wanted[REBASE] = false;
+  const wanted = { [WAITING]: author && !maintainer, [REVIEW]: !author && !pr.isDraft };
+  if (maintainer) wanted[REBASE] = false;
+  else if (pr.mergeable === "CONFLICTING") wanted[REBASE] = true;
+  else if (pr.mergeable === "MERGEABLE") wanted[REBASE] = false;
   return wanted;
 };
 
@@ -124,7 +128,8 @@ const allNodes = async (github, query, vars, pick) => {
 };
 
 /** Set the labels that the stale step reads: has-open-pr and waiting-on-author on issues; waiting-on-author,
- * waiting-on-review and needs-rebase on PRs. A PR that gets needs-rebase also gets one comment.
+ * waiting-on-review and needs-rebase on PRs. A PR that gets needs-rebase also gets one comment. Maintainer PRs
+ * and approved-for-pr issues are never marked for closing.
  * @param api (object): the github, context and core objects of actions/github-script.
  * @return (Promise<void>): nothing.
  */
@@ -145,12 +150,20 @@ const run = async ({ github, context, core }) => {
   for (const issue of issues) {
     const author = issue.author?.login;
     const last = lastHumanCommenter(issue);
-    const waiting = !!author && !!last && last !== author && !(await isMaintainer(author)) && (await isMaintainer(last));
+    // An approved issue waits for a PR, not for a reply: it is never marked, so stale never closes it.
+    const waiting =
+      !hasLabel(issue.labels.nodes, APPROVED) &&
+      !!author &&
+      !!last &&
+      last !== author &&
+      !(await isMaintainer(author)) &&
+      (await isMaintainer(last));
     await apply(issue.number, labelChanges(issue.labels.nodes, { [HAS_OPEN_PR]: hasOpenPr(issue), [WAITING]: waiting }));
   }
   const prs = await allNodes(github, PRS_QUERY, { owner, repo }, (r) => r.repository.pullRequests);
   for (const pr of prs) {
-    const change = labelChanges(pr.labels.nodes, prStatus(pr));
+    const author = pr.author?.login;
+    const change = labelChanges(pr.labels.nodes, prStatus(pr, !!author && (await isMaintainer(author))));
     await apply(pr.number, change);
     if (change.add.includes(REBASE)) {
       await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: REBASE_TEXT });

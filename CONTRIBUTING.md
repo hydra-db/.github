@@ -99,7 +99,8 @@ A bot runs each day.
   rebase it. A PR that also waits for a push after a change request follows the
   rule above instead.
 - Items with the `later`, `needs-design`, `pinned` or `security` label are
-  never closed.
+  never closed. Issues with `approved-for-pr` and PRs by maintainers are
+  never closed either.
 
 Any reply or push removes the `stale` label.
 

@@ -7,7 +7,8 @@ name: Stale
 # (issues after 14 + 7 days, PRs after 5 + 2 days) and needs-rebase PRs with no
 # activity (after 7 + 7 days).
 # Closed issues and PRs with no activity for lock-days are locked.
-# Items with has-open-pr, later, needs-design, pinned or security are never closed.
+# Items with has-open-pr, later, needs-design, pinned or security, approved-for-pr
+# issues, and PRs of maintainers are never closed.
 # It also removes a non-maintainer from an approved issue when no open PR links
 # the issue claim-days after the assignment.
 
@@ -98,7 +99,7 @@ jobs:
         with:
           only-issue-labels: waiting-on-author
           only-pr-labels: waiting-on-author
-          exempt-issue-labels: has-open-pr,later,needs-design,pinned,security
+          exempt-issue-labels: approved-for-pr,has-open-pr,later,needs-design,pinned,security
           exempt-pr-labels: later,needs-design,pinned,security
           days-before-issue-stale: ${{ inputs.days-before-issue-stale }}
           days-before-issue-close: ${{ inputs.days-before-issue-close }}
