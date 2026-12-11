@@ -76,6 +76,9 @@ test("stale never closes approved-for-pr, later, needs-design, pinned or securit
   assert.equal(text.match(/exempt-pr-labels: later,needs-design,pinned,security(,waiting-on-author)?\n/g)?.length, 2);
   assert.equal(text.match(/exempt-pr-labels:/g).length, 2);
   assert.match(text, /only-issue-labels: waiting-on-author\n\s+only-pr-labels: waiting-on-author\n/);
+  // The label pass skips the same issue labels, so it never marks an issue that stale exempts.
+  const exempt = text.match(/exempt-issue-labels: (.+)\n/)[1].split(",");
+  assert.deepEqual([...require("./stale-labels.cjs").EXEMPT, "approved-for-pr"].sort(), exempt.sort());
 });
 
 test("the needs-rebase job closes only needs-rebase PRs and never issues", () => {

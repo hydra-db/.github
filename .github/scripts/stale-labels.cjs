@@ -1,9 +1,12 @@
-const { APPROVED, hasLabel, loadRoster, maintainerCheck, settings } = require("./common.cjs");
+const { APPROVED, LATER, hasLabel, loadRoster, maintainerCheck, settings } = require("./common.cjs");
 
 const HAS_OPEN_PR = "has-open-pr";
 const WAITING = "waiting-on-author";
 const REVIEW = "waiting-on-review";
 const REBASE = "needs-rebase";
+// The issue labels that stale.yml exempts (exempt-issue-labels, with approved-for-pr). An issue with one of them
+// never gets waiting-on-author, so the label pass does not fight a maintainer who exempted it.
+const EXEMPT = [HAS_OPEN_PR, ...LATER, "pinned", "security"];
 const REBASE_TEXT =
   "This PR has merge conflicts with the base branch. Rebase it or merge the base branch into it, then push.";
 
@@ -153,6 +156,7 @@ const run = async ({ github, context, core }) => {
     // An approved issue waits for a PR, not for a reply: it is never marked, so stale never closes it.
     const waiting =
       !hasLabel(issue.labels.nodes, APPROVED) &&
+      !EXEMPT.some((name) => hasLabel(issue.labels.nodes, name)) &&
       !!author &&
       !!last &&
       last !== author &&
@@ -172,6 +176,7 @@ const run = async ({ github, context, core }) => {
 };
 
 module.exports = run;
+module.exports.EXEMPT = EXEMPT;
 module.exports.hasOpenPr = hasOpenPr;
 module.exports.labelChanges = labelChanges;
 module.exports.lastHumanCommenter = lastHumanCommenter;

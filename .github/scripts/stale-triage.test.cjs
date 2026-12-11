@@ -62,6 +62,9 @@ test("the label pass marks issues that wait for the author and PRs that wait for
     issue({ number: 3, author: "boss", comments: [["boss"]] }),
     issue({ number: 4, labels: ["approved-for-pr"], assignees: ["dev"], prs: [{ state: "OPEN", author: { login: "dev" } }] }),
     issue({ number: 5, labels: ["approved-for-pr"], comments: [["reporter"], ["boss"]] }),
+    // Exempt from stale: never marked, and a mark from an older run is taken away.
+    issue({ number: 6, labels: ["pinned"], comments: [["reporter"], ["boss"]] }),
+    issue({ number: 7, labels: ["needs-design", "waiting-on-author"], comments: [["reporter"], ["boss"]] }),
   ];
   const prs = [
     {
@@ -112,6 +115,7 @@ test("the label pass marks issues that wait for the author and PRs that wait for
   ]);
   assert.deepEqual(f.seen.removed, [
     { number: 2, name: "waiting-on-author" },
+    { number: 7, name: "waiting-on-author" },
     { number: 9, name: "waiting-on-review" },
     { number: 11, name: "waiting-on-author" },
     { number: 13, name: "waiting-on-author" },
