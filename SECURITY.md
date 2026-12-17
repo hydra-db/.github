@@ -6,7 +6,7 @@ Do not open a public issue for a vulnerability. Report it privately:
 
 1. Go to the **Security** tab of the repository, and click **Report a
    vulnerability**. The link is
-   `https://github.com/hydra-db/<repository>/security/advisories/new`.
+   `https://github.com/hydra-db/selfgraph/security/advisories/new`.
 2. If that button is not there, email **cloud@hydradb.com**.
 
 If you already opened a public issue or PR about a vulnerability, do not add
